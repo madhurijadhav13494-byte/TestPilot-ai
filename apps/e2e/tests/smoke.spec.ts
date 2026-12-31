@@ -2,18 +2,39 @@ import { expect, test } from '@playwright/test';
 
 const apiBaseUrl = process.env.PLAYWRIGHT_API_URL?.replace(/\/$/, '');
 
-test.describe('TeatPilot AI platform smoke', () => {
+test.describe('TesyPilot AI platform smoke', () => {
   test('renders the application shell on /', async ({ page }) => {
     await page.goto('/');
 
-    await expect(page).toHaveTitle('TeatPilot AI');
+    await expect(page).toHaveTitle('TesyPilot AI');
 
     const shell = page.getByTestId('app-shell');
     await expect(shell).toBeVisible();
-    await expect(shell.getByRole('heading', { name: 'TeatPilot AI' })).toBeVisible();
+    await expect(shell.getByRole('heading', { name: 'TesyPilot AI' })).toBeVisible();
     await expect(
       shell.getByText('Autonomous AI-powered software testing and quality engineering platform.'),
     ).toBeVisible();
+  });
+
+  test('toggles light and dark theme and persists across reloads', async ({ page }) => {
+    await page.goto('/');
+
+    const toggle = page.getByTestId('theme-toggle');
+    await expect(toggle).toBeVisible();
+
+    const initialTheme = await page.evaluate(() =>
+      document.documentElement.getAttribute('data-theme'),
+    );
+    expect(initialTheme === 'light' || initialTheme === 'dark').toBe(true);
+
+    const expectedNext = initialTheme === 'light' ? 'dark' : 'light';
+    await toggle.click();
+
+    await expect(page.locator('html')).toHaveAttribute('data-theme', expectedNext);
+    await expect(page.getByTestId('app-shell')).toHaveAttribute('data-theme', expectedNext);
+
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', expectedNext);
   });
 
   test('exposes healthy web and API endpoints', async ({ request }) => {

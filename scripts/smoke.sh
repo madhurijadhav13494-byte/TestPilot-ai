@@ -45,8 +45,8 @@ echo "${proxy_api_body}" | grep -q '"service":"api"' || {
 
 echo "Checking web root at ${WEB_URL}/..."
 web_html="$(curl -fsS --max-time 10 "${WEB_URL%/}/")"
-echo "${web_html}" | grep -q 'TeatPilot AI' || {
-  echo "FAIL: web root HTML missing 'TeatPilot AI'" >&2
+echo "${web_html}" | grep -q 'TesyPilot AI' || {
+  echo "FAIL: web root HTML missing 'TesyPilot AI'" >&2
   exit 1
 }
 
@@ -66,4 +66,4 @@ curl -fsS --max-time 10 -o /dev/null "${asset_url}" || {
   exit 1
 }
 
-echo "PASS: TeatPilot AI smoke checks succeeded."
+echo "PASS: TesyPilot AI smoke checks succeeded."
