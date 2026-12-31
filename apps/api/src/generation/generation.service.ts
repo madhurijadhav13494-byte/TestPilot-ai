@@ -22,7 +22,15 @@ import type {
   TestGenerationResponse,
   TestValidationStatus,
 } from './generation.types';
+import {
+  type AssertionBasisRecord,
+  validateBatchAssertions,
+} from './oracles';
 import { generateTestsFromContext } from './prompting';
+import {
+  type BatchValidationPipelineResult,
+  runValidationAndImprovementPipeline,
+} from './validation';
 
 interface TestGenerationRow {
   id: string;
@@ -36,6 +44,8 @@ interface TestGenerationRow {
   status: string;
   validation_status: string;
   validation_issues: string[];
+  validation_pipeline?: BatchValidationPipelineResult | null;
+  assertion_basis?: AssertionBasisRecord[] | null;
   conventions_used: TestGenerationConventions;
   generated_tests: GeneratedTestCase[];
   created_at: Date | string;
@@ -77,6 +87,8 @@ function toGenerationResponse(row: TestGenerationRow): TestGenerationResponse {
     status,
     validationStatus,
     validationIssues: Array.isArray(row.validation_issues) ? row.validation_issues : [],
+    validationPipeline: row.validation_pipeline ?? null,
+    assertionBasisRecords: Array.isArray(row.assertion_basis) ? row.assertion_basis : [],
     conventionsUsed: row.conventions_used,
     generatedTests: Array.isArray(row.generated_tests) ? row.generated_tests : [],
     createdAt: toIso(row.created_at),
@@ -169,16 +181,24 @@ export class GenerationService {
       models: Array.isArray(analysisRow?.models) ? analysisRow.models : [],
     });
 
+    const pipelineResult = await runValidationAndImprovementPipeline(generated.generatedTests);
+    const assertionBasisRecords = validateBatchAssertions(pipelineResult.tests, {
+      functions: Array.isArray(analysisRow?.functions) ? analysisRow.functions : [],
+      classes: Array.isArray(analysisRow?.classes) ? analysisRow.classes : [],
+      endpoints: Array.isArray(analysisRow?.endpoints) ? analysisRow.endpoints : [],
+      models: Array.isArray(analysisRow?.models) ? analysisRow.models : [],
+    });
+
     const insertRes = await this.database.query<TestGenerationRow>(
       `INSERT INTO test_generations (
          organization_id, repository_id, analysis_id, created_by, categories,
          framework, language, status, validation_status, validation_issues,
-         conventions_used, generated_tests
+         validation_pipeline, assertion_basis, conventions_used, generated_tests
        )
        VALUES (
          $1, $2, $3, $4, $5::jsonb,
          $6, $7, $8, $9, $10::jsonb,
-         $11::jsonb, $12::jsonb
+         $11::jsonb, $12::jsonb, $13::jsonb, $14::jsonb
        )
        RETURNING *`,
       [
@@ -189,11 +209,13 @@ export class GenerationService {
         JSON.stringify(categories),
         generated.conventionsUsed.framework,
         generated.conventionsUsed.primaryLanguage,
-        generated.validationStatus === 'valid' ? 'validated' : 'generated',
-        generated.validationStatus,
-        JSON.stringify(generated.validationIssues),
+        pipelineResult.report.status === 'valid' ? 'validated' : 'generated',
+        pipelineResult.report.status,
+        JSON.stringify(pipelineResult.report.issues),
+        JSON.stringify(pipelineResult.report),
+        JSON.stringify(assertionBasisRecords),
         JSON.stringify(generated.conventionsUsed),
-        JSON.stringify(generated.generatedTests),
+        JSON.stringify(pipelineResult.tests),
       ],
     );
 

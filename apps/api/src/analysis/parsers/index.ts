@@ -1,5 +1,6 @@
 export {
   computeCyclomaticForSnippet,
+  extractCallGraph,
   parseRepositoryFiles,
   type ParsedFileAst,
   type ParserAdapter,

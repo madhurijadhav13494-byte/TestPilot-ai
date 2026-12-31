@@ -39,6 +39,9 @@ export interface TestGenerationConventions {
   reusedFromAnalysis: boolean;
 }
 
+import type { AssertionBasisRecord } from './oracles';
+import type { BatchValidationPipelineResult } from './validation';
+
 export interface TestGenerationResponse {
   id: string;
   generationId: string;
@@ -52,6 +55,8 @@ export interface TestGenerationResponse {
   status: 'generated' | 'validated' | 'approved' | 'rejected';
   validationStatus: TestValidationStatus;
   validationIssues: string[];
+  validationPipeline?: BatchValidationPipelineResult | null;
+  assertionBasisRecords?: AssertionBasisRecord[];
   conventionsUsed: TestGenerationConventions;
   generatedTests: GeneratedTestCase[];
   createdAt: string;

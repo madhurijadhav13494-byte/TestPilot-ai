@@ -9,6 +9,7 @@ import { HealthModule } from './common/health';
 import { LoggingModule } from './common/logging';
 import { MonitoringModule } from './common/monitoring';
 import { RbacModule } from './common/rbac';
+import { ExecutionModule } from './execution';
 import { WorkerOrchestratorModule } from './execution/orchestrator';
 import { GenerationModule } from './generation';
 import { GithubIntegrationModule } from './github';
@@ -25,6 +26,7 @@ import { OrganizationsModule } from './organizations';
     OrganizationsModule,
     GithubIntegrationModule,
     WorkerOrchestratorModule,
+    ExecutionModule,
     AnalysisModule,
     GenerationModule,
     HealthModule,

@@ -7,6 +7,7 @@ export const CODE_NODE_TYPES = [
   'class',
   'endpoint',
   'model',
+  'test',
 ] as const;
 
 export const runAnalysisSchema = z.object({

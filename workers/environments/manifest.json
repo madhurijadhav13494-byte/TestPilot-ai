@@ -1,0 +1,49 @@
+{
+  "version": "1.0.0",
+  "environments": [
+    {
+      "id": "python-3.12",
+      "language": "python",
+      "displayName": "Python 3.12 (pytest)",
+      "dockerfilePath": "workers/environments/python/Dockerfile",
+      "frameworks": ["pytest", "unittest"],
+      "defaultCommand": ["pytest", "-q"],
+      "resourceLimits": { "memoryMb": 512, "cpus": 1, "pidsLimit": 128 },
+      "networkPolicy": "none",
+      "timeoutMs": 300000
+    },
+    {
+      "id": "node-22",
+      "language": "node",
+      "displayName": "Node.js 22 (vitest/jest/playwright/node:test)",
+      "dockerfilePath": "workers/environments/node/Dockerfile",
+      "frameworks": ["vitest", "jest", "playwright", "node-test"],
+      "defaultCommand": ["npm", "test"],
+      "resourceLimits": { "memoryMb": 512, "cpus": 1, "pidsLimit": 128 },
+      "networkPolicy": "none",
+      "timeoutMs": 300000
+    },
+    {
+      "id": "java-21",
+      "language": "java",
+      "displayName": "Java 21 (JUnit/Gradle/Maven)",
+      "dockerfilePath": "workers/environments/java/Dockerfile",
+      "frameworks": ["junit", "gradle", "maven"],
+      "defaultCommand": ["mvn", "-q", "test"],
+      "resourceLimits": { "memoryMb": 512, "cpus": 1, "pidsLimit": 128 },
+      "networkPolicy": "none",
+      "timeoutMs": 300000
+    },
+    {
+      "id": "go-1.23",
+      "language": "go",
+      "displayName": "Go 1.23 (go test)",
+      "dockerfilePath": "workers/environments/go/Dockerfile",
+      "frameworks": ["go-test"],
+      "defaultCommand": ["go", "test", "./..."],
+      "resourceLimits": { "memoryMb": 512, "cpus": 1, "pidsLimit": 128 },
+      "networkPolicy": "none",
+      "timeoutMs": 300000
+    }
+  ]
+}

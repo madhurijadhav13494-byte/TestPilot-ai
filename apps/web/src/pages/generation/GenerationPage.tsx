@@ -7,6 +7,7 @@ import {
   createTestGeneration,
   listTestGenerations,
   reviewTestGeneration,
+  saveApprovedTests,
   type TestCategory,
   type TestGenerationResponse,
 } from './generationApi';
@@ -169,6 +170,23 @@ export function GenerationPage({
       setNotice(`Marked ${testId ? 'test case' : 'generation batch'} as ${status}.`);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unable to update review status.');
+    } finally {
+      setBusyTestId(null);
+    }
+  };
+
+  const handleSaveApproved = async (generationId: string) => {
+    if (!selectedRepoId) return;
+    setBusyTestId(`save-${generationId}`);
+    setError(null);
+    setNotice(null);
+    try {
+      const saved = await saveApprovedTests(selectedRepoId, generationId);
+      setNotice(
+        `Saved ${saved.savedCount} approved test(s) to repository (skipped ${saved.skippedUnapprovedCount} unapproved).`,
+      );
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to save approved tests.');
     } finally {
       setBusyTestId(null);
     }
@@ -350,6 +368,15 @@ export function GenerationPage({
                     onClick={() => void handleReview(latest.id, 'approved')}
                   >
                     Approve All
+                  </button>
+                  <button
+                    type="button"
+                    className="cta-button cta-button--primary"
+                    disabled={busyTestId === `save-${latest.id}`}
+                    data-testid="generation-save-approved"
+                    onClick={() => void handleSaveApproved(latest.id)}
+                  >
+                    Save Approved
                   </button>
                 </div>
               </div>

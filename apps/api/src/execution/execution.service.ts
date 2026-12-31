@@ -1,0 +1,435 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  type OnModuleInit,
+} from '@nestjs/common';
+import { DatabaseService } from '../common/database';
+import { assertValidOrganizationId } from '../common/rbac';
+import { OrganizationsService } from '../organizations';
+import { createExecutionSchema } from './execution.schemas';
+import {
+  EXECUTION_STATUSES,
+  type ExecutionEnvironmentId,
+  type ExecutionEnvironmentSpec,
+  type ExecutionListResponse,
+  type ExecutionStatus,
+  type ExecutionSummary,
+  type TestExecutionResponse,
+} from './execution.types';
+import {
+  WorkerOrchestratorService,
+  type WorkerJobSummary,
+  type WorkerNetworkPolicy,
+  type WorkerResourceLimits,
+} from './orchestrator';
+
+export const EXECUTION_ENVIRONMENTS: readonly ExecutionEnvironmentSpec[] = [
+  {
+    id: 'python-3.12',
+    language: 'python',
+    displayName: 'Python 3.12 (pytest)',
+    dockerfilePath: 'workers/environments/python/Dockerfile',
+    frameworks: ['pytest', 'unittest'],
+    defaultCommand: ['pytest', '-q'],
+    resourceLimits: { memoryMb: 512, cpus: 1, pidsLimit: 128 },
+    networkPolicy: 'none',
+    timeoutMs: 300_000,
+  },
+  {
+    id: 'node-22',
+    language: 'node',
+    displayName: 'Node.js 22 (vitest/jest/playwright/node:test)',
+    dockerfilePath: 'workers/environments/node/Dockerfile',
+    frameworks: ['vitest', 'jest', 'playwright', 'node-test'],
+    defaultCommand: ['npm', 'test'],
+    resourceLimits: { memoryMb: 512, cpus: 1, pidsLimit: 128 },
+    networkPolicy: 'none',
+    timeoutMs: 300_000,
+  },
+  {
+    id: 'java-21',
+    language: 'java',
+    displayName: 'Java 21 (JUnit/Gradle/Maven)',
+    dockerfilePath: 'workers/environments/java/Dockerfile',
+    frameworks: ['junit', 'gradle', 'maven'],
+    defaultCommand: ['mvn', '-q', 'test'],
+    resourceLimits: { memoryMb: 512, cpus: 1, pidsLimit: 128 },
+    networkPolicy: 'none',
+    timeoutMs: 300_000,
+  },
+  {
+    id: 'go-1.23',
+    language: 'go',
+    displayName: 'Go 1.23 (go test)',
+    dockerfilePath: 'workers/environments/go/Dockerfile',
+    frameworks: ['go-test'],
+    defaultCommand: ['go', 'test', './...'],
+    resourceLimits: { memoryMb: 512, cpus: 1, pidsLimit: 128 },
+    networkPolicy: 'none',
+    timeoutMs: 300_000,
+  },
+];
+
+export function selectExecutionEnvironment(
+  rawLanguage?: string | null,
+  rawFramework?: string | null,
+): { spec: ExecutionEnvironmentSpec; framework: string } {
+  const lang = (rawLanguage ?? '').trim().toLowerCase();
+  const fw = (rawFramework ?? '').trim().toLowerCase();
+
+  let spec: ExecutionEnvironmentSpec | undefined;
+
+  if (fw) {
+    spec = EXECUTION_ENVIRONMENTS.find((env) => env.frameworks.includes(fw));
+  }
+  if (!spec && lang) {
+    if (lang.includes('python') || lang === 'py') {
+      spec = EXECUTION_ENVIRONMENTS.find((env) => env.id === 'python-3.12');
+    } else if (lang.includes('java') && !lang.includes('javascript')) {
+      spec = EXECUTION_ENVIRONMENTS.find((env) => env.id === 'java-21');
+    } else if (lang === 'go' || lang === 'golang') {
+      spec = EXECUTION_ENVIRONMENTS.find((env) => env.id === 'go-1.23');
+    } else if (
+      lang.includes('typescript') ||
+      lang.includes('javascript') ||
+      lang.includes('node')
+    ) {
+      spec = EXECUTION_ENVIRONMENTS.find((env) => env.id === 'node-22');
+    }
+  }
+
+  const chosen = spec ?? EXECUTION_ENVIRONMENTS[1]; // node-22 default
+  const framework = fw || chosen.frameworks[0];
+  return { spec: chosen, framework };
+}
+
+interface TestExecutionRow {
+  id: string;
+  organization_id: string;
+  repository_id: string;
+  analysis_id: string | null;
+  generation_id: string | null;
+  worker_job_id: string | null;
+  triggered_by: string | null;
+  branch: string;
+  commit_sha: string | null;
+  language: string;
+  framework: string;
+  environment: string;
+  dockerfile_path: string;
+  status: string;
+  test_targets: string[] | null;
+  command: string[] | null;
+  resource_limits: Partial<WorkerResourceLimits> | null;
+  network_policy: string;
+  timeout_ms: number;
+  summary: Partial<ExecutionSummary> | null;
+  logs: string[] | null;
+  error: string | null;
+  started_at: Date | string | null;
+  finished_at: Date | string | null;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+function toIso(value: Date | string | null): string | null {
+  if (!value) return null;
+  return value instanceof Date ? value.toISOString() : String(value);
+}
+
+function toStatus(raw: string): ExecutionStatus {
+  if ((EXECUTION_STATUSES as readonly string[]).includes(raw)) {
+    return raw as ExecutionStatus;
+  }
+  return 'queued';
+}
+
+function toExecutionResponse(row: TestExecutionRow): TestExecutionResponse {
+  const limits = row.resource_limits ?? {};
+  const summary = row.summary ?? {};
+  return {
+    id: row.id,
+    executionId: row.id,
+    organizationId: row.organization_id,
+    repositoryId: row.repository_id,
+    analysisId: row.analysis_id,
+    generationId: row.generation_id,
+    workerJobId: row.worker_job_id,
+    triggeredBy: row.triggered_by,
+    branch: row.branch,
+    commitSha: row.commit_sha,
+    language: row.language,
+    framework: row.framework,
+    environment: row.environment as ExecutionEnvironmentId,
+    dockerfilePath: row.dockerfile_path,
+    status: toStatus(row.status),
+    testTargets: Array.isArray(row.test_targets) ? row.test_targets : [],
+    command: Array.isArray(row.command) ? row.command : [],
+    resourceLimits: {
+      memoryMb: Number(limits.memoryMb ?? 512),
+      cpus: Number(limits.cpus ?? 1),
+      pidsLimit: Number(limits.pidsLimit ?? 128),
+    },
+    networkPolicy: (row.network_policy as WorkerNetworkPolicy) || 'none',
+    timeoutMs: Number(row.timeout_ms ?? 300_000),
+    summary: {
+      total: Number(summary.total ?? 0),
+      passed: Number(summary.passed ?? 0),
+      failed: Number(summary.failed ?? 0),
+      skipped: Number(summary.skipped ?? 0),
+      durationMs: Number(summary.durationMs ?? 0),
+      coveragePercent:
+        typeof summary.coveragePercent === 'number' ? summary.coveragePercent : null,
+    },
+    logs: Array.isArray(row.logs) ? row.logs : [],
+    error: row.error ?? null,
+    startedAt: toIso(row.started_at),
+    finishedAt: toIso(row.finished_at),
+    createdAt: toIso(row.created_at) ?? new Date().toISOString(),
+    updatedAt: toIso(row.updated_at) ?? new Date().toISOString(),
+  };
+}
+
+@Injectable()
+export class ExecutionService implements OnModuleInit {
+  constructor(
+    private readonly database: DatabaseService,
+    private readonly organizationsService: OrganizationsService,
+    private readonly workerOrchestrator: WorkerOrchestratorService,
+  ) {}
+
+  onModuleInit(): void {
+    this.workerOrchestrator.registerCompletionHook((job) => this.syncFromCompletedJob(job));
+  }
+
+  private async syncFromCompletedJob(job: WorkerJobSummary): Promise<void> {
+    if (job.kind !== 'test-execution') return;
+    const result = job.result ?? {};
+    const summaryPayload = {
+      total: Number(result.total ?? 0),
+      passed: Number(result.passed ?? 0),
+      failed: Number(result.failed ?? 0),
+      skipped: Number(result.skipped ?? 0),
+      durationMs: Number(result.durationMs ?? 0),
+      coveragePercent:
+        typeof result.coveragePercent === 'number' ? result.coveragePercent : null,
+    };
+    const logs = Array.isArray(result.logs)
+      ? result.logs.filter((l): l is string => typeof l === 'string')
+      : [];
+
+    await this.database.query(
+      `UPDATE test_executions
+       SET status = $2,
+           summary = $3::jsonb,
+           logs = $4::jsonb,
+           error = $5,
+           finished_at = NOW()
+       WHERE worker_job_id = $1`,
+      [
+        job.jobId,
+        job.status,
+        JSON.stringify(summaryPayload),
+        JSON.stringify(logs),
+        job.error ?? null,
+      ],
+    );
+  }
+
+  private async getAccessibleRepo(actorUserId: string, rawRepositoryId: string) {
+    const repositoryId = assertValidOrganizationId(rawRepositoryId);
+    const repoRes = await this.database.query<{
+      id: string;
+      organization_id: string;
+      full_name: string;
+      default_branch: string;
+    }>(
+      `SELECT id, organization_id, full_name, default_branch
+       FROM repositories
+       WHERE id = $1
+       LIMIT 1`,
+      [repositoryId],
+    );
+    const repo = repoRes.rows[0];
+    if (!repo) {
+      throw new NotFoundException('Repository not found');
+    }
+    const membership = await this.organizationsService.requireMembershipOrNotFound(
+      actorUserId,
+      repo.organization_id,
+    );
+    return { repo, role: membership.role };
+  }
+
+  async createExecution(
+    actorUserId: string,
+    rawRepositoryId: string,
+    rawInput: unknown = {},
+  ): Promise<TestExecutionResponse> {
+    const { repo, role } = await this.getAccessibleRepo(actorUserId, rawRepositoryId);
+    if (role === 'viewer') {
+      throw new ForbiddenException('Viewers cannot start test executions');
+    }
+
+    const parsed = createExecutionSchema.safeParse(rawInput ?? {});
+    if (!parsed.success) {
+      const details = parsed.error.issues.map((i) => i.message);
+      throw new BadRequestException({
+        message: details[0] ?? 'Invalid execution request payload',
+        errors: details,
+      });
+    }
+
+    const input = parsed.data;
+    let detectedLanguage = input.language ?? null;
+    let detectedFramework = input.framework ?? null;
+    let resolvedAnalysisId = input.analysisId ?? null;
+
+    if (!detectedLanguage || !detectedFramework) {
+      const analysisRes = await this.database.query<{
+        id: string;
+        conventions: { primaryLanguage?: string; primaryTestFramework?: string } | null;
+      }>(
+        resolvedAnalysisId
+          ? `SELECT id, conventions FROM repository_analyses
+             WHERE id = $1 AND repository_id = $2 AND organization_id = $3
+             LIMIT 1`
+          : `SELECT id, conventions FROM repository_analyses
+             WHERE repository_id = $1 AND organization_id = $2
+             ORDER BY created_at DESC
+             LIMIT 1`,
+        resolvedAnalysisId
+          ? [resolvedAnalysisId, repo.id, repo.organization_id]
+          : [repo.id, repo.organization_id],
+      );
+      const analysisRow = analysisRes.rows[0];
+      if (resolvedAnalysisId && !analysisRow) {
+        throw new NotFoundException('Referenced analysis not found for this repository');
+      }
+      if (analysisRow) {
+        resolvedAnalysisId = analysisRow.id;
+        detectedLanguage = detectedLanguage ?? analysisRow.conventions?.primaryLanguage ?? null;
+        detectedFramework =
+          detectedFramework ?? analysisRow.conventions?.primaryTestFramework ?? null;
+      }
+    }
+
+    const { spec, framework } = selectExecutionEnvironment(detectedLanguage, detectedFramework);
+    const branch = input.branch || repo.default_branch;
+    const command =
+      input.command && input.command.length > 0 ? input.command : spec.defaultCommand;
+
+    const workerJob = await this.workerOrchestrator.enqueueJob(actorUserId, repo.organization_id, {
+      kind: 'test-execution',
+      networkPolicy: input.networkPolicy,
+      timeoutMs: input.timeoutMs,
+      resourceLimits: input.resourceLimits,
+      payload: {
+        repositoryId: repo.id,
+        fullName: repo.full_name,
+        branch,
+        commitSha: input.commitSha ?? null,
+        environment: spec.id,
+        dockerfilePath: spec.dockerfilePath,
+        language: spec.language,
+        framework,
+        command,
+        testTargets: input.testTargets,
+        analysisId: resolvedAnalysisId,
+        generationId: input.generationId ?? null,
+      },
+    });
+
+    const initialSummary: ExecutionSummary = {
+      total: input.testTargets.length,
+      passed: 0,
+      failed: 0,
+      skipped: 0,
+      durationMs: 0,
+      coveragePercent: null,
+    };
+
+    const insertRes = await this.database.query<TestExecutionRow>(
+      `INSERT INTO test_executions (
+         organization_id, repository_id, analysis_id, generation_id, worker_job_id,
+         triggered_by, branch, commit_sha, language, framework, environment, dockerfile_path,
+         status, test_targets, command, resource_limits, network_policy, timeout_ms,
+         summary, logs
+       )
+       VALUES (
+         $1, $2, $3, $4, $5,
+         $6, $7, $8, $9, $10, $11, $12,
+         'queued', $13::jsonb, $14::jsonb, $15::jsonb, $16, $17,
+         $18::jsonb, $19::jsonb
+       )
+       RETURNING *`,
+      [
+        repo.organization_id,
+        repo.id,
+        resolvedAnalysisId,
+        input.generationId ?? null,
+        workerJob.jobId,
+        actorUserId,
+        branch,
+        input.commitSha ?? null,
+        spec.language,
+        framework,
+        spec.id,
+        spec.dockerfilePath,
+        JSON.stringify(input.testTargets),
+        JSON.stringify(command),
+        JSON.stringify(workerJob.resourceLimits),
+        workerJob.networkPolicy,
+        workerJob.timeoutMs,
+        JSON.stringify(initialSummary),
+        JSON.stringify([`Queued execution in ${spec.displayName} (${spec.dockerfilePath})`]),
+      ],
+    );
+
+    return toExecutionResponse(insertRes.rows[0]);
+  }
+
+  async listExecutions(
+    actorUserId: string,
+    rawRepositoryId: string,
+  ): Promise<ExecutionListResponse> {
+    const { repo } = await this.getAccessibleRepo(actorUserId, rawRepositoryId);
+    const res = await this.database.query<TestExecutionRow>(
+      `SELECT *
+       FROM test_executions
+       WHERE repository_id = $1 AND organization_id = $2
+       ORDER BY created_at DESC
+       LIMIT 50`,
+      [repo.id, repo.organization_id],
+    );
+    return {
+      repositoryId: repo.id,
+      executions: res.rows.map(toExecutionResponse),
+    };
+  }
+
+  async getExecution(
+    actorUserId: string,
+    rawExecutionId: string,
+  ): Promise<TestExecutionResponse> {
+    const executionId = assertValidOrganizationId(rawExecutionId);
+    const res = await this.database.query<TestExecutionRow>(
+      `SELECT *
+       FROM test_executions
+       WHERE id = $1
+       LIMIT 1`,
+      [executionId],
+    );
+    const row = res.rows[0];
+    if (!row) {
+      throw new NotFoundException('Test execution not found');
+    }
+    await this.organizationsService.requireMembershipOrNotFound(
+      actorUserId,
+      row.organization_id,
+    );
+    return toExecutionResponse(row);
+  }
+}

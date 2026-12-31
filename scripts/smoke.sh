@@ -219,6 +219,10 @@ echo "${db_body}" | grep -q '0005_pr_checks_and_impact_analysis.sql' || {
   echo "FAIL: pr checks and impact analysis migration not applied: ${db_body}" >&2
   exit 1
 }
+echo "${db_body}" | grep -q '0006_generation_review_and_executions.sql' || {
+  echo "FAIL: generation review and executions migration not applied: ${db_body}" >&2
+  exit 1
+}
 
 echo "Checking web health at ${WEB_URL}/health..."
 web_health="$(curl -fsS --max-time 10 "${WEB_URL%/}/health")"
@@ -659,10 +663,10 @@ if [[ "${foreign_compare_code}" != "404" ]]; then
   exit 1
 fi
 
-# TEA-11: Code analysis + knowledge graph search + cross-org isolation
+# TEA-11 / TEA-13: Code analysis + file structure + call graph + knowledge graph search + cross-org isolation
 analysis_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
   -X POST -H 'Content-Type: application/json' \
-  -d '{"branch":"main","files":[{"path":"src/smoke.controller.ts","content":"import { Controller, Get } from \"@nestjs/common\";\n@Controller(\"smoke\")\nexport class SmokeController { @Get() ping() { return true; } }"},{"path":"db/smoke.sql","content":"CREATE TABLE smoke_items (id UUID PRIMARY KEY, name TEXT);"}]}' \
+  -d '{"branch":"main","files":[{"path":"src/smoke.controller.ts","content":"import { Controller, Get } from \"@nestjs/common\";\nfunction helper() { return true; }\n@Controller(\"smoke\")\nexport class SmokeController { @Get() ping() { return helper(); } }"},{"path":"src/smoke.controller.spec.ts","content":"import { expect, it } from \"vitest\";\nit(\"pings\", () => { expect(true).toBe(true); });"},{"path":"db/smoke.sql","content":"CREATE TABLE smoke_items (id UUID PRIMARY KEY, name TEXT);"}]}' \
   "${WEB_URL%/}/api/v1/repositories/${repo_id}/analysis")"
 analysis_code="$(echo "${analysis_resp}" | tail -n 1)"
 analysis_body="$(echo "${analysis_resp}" | sed '$d')"
@@ -676,12 +680,25 @@ echo "${analysis_body}" | grep -q 'NestJS' || {
   echo "FAIL: code analysis missing detected framework NestJS: ${analysis_body}" >&2
   exit 1
 }
+echo "${analysis_body}" | grep -q '"fileStructure":' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: code analysis missing fileStructure: ${analysis_body}" >&2
+  exit 1
+}
 
 graph_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
   "${WEB_URL%/}/api/v1/repositories/${repo_id}/graph/search?q=smoke&nodeType=endpoint")"
 echo "${graph_body}" | grep -q 'GET /smoke' || {
   rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
   echo "FAIL: graph search missing GET /smoke endpoint node: ${graph_body}" >&2
+  exit 1
+}
+
+graph_test_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/graph/search?q=smoke&nodeType=test")"
+echo "${graph_test_body}" | grep -q 'smoke.controller.spec.ts' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: graph search missing test node: ${graph_test_body}" >&2
   exit 1
 }
 
@@ -693,7 +710,7 @@ if [[ "${foreign_graph_code}" != "404" ]]; then
   exit 1
 fi
 
-# TEA-11: Test generation across all 9 categories + cross-org isolation
+# TEA-11 / TEA-13: Test generation across all 9 categories + oracle assertion basis + review/save-approved
 gen_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
   -X POST -H 'Content-Type: application/json' \
   -d '{"categories":["unit","integration","api","e2e","regression","boundary","negative","error-handling","db-validation"]}' \
@@ -715,6 +732,67 @@ echo "${gen_body}" | grep -q 'assertionBasis' || {
   echo "FAIL: test generation missing assertionBasis: ${gen_body}" >&2
   exit 1
 }
+gen_id="$(echo "${gen_body}" | sed -n 's/.*"generationId":"\([^"]*\)".*/\1/p' | head -n 1)"
+if [[ -n "${gen_id}" ]]; then
+  # Cannot save unapproved tests
+  unapproved_save_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' \
+    -X POST -H 'Content-Type: application/json' -d '{}' \
+    "${WEB_URL%/}/api/v1/repositories/${repo_id}/test-generations/${gen_id}/save-approved")"
+  if [[ "${unapproved_save_code}" != "400" ]]; then
+    rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+    echo "FAIL: expected 400 saving unapproved tests, got ${unapproved_save_code}" >&2
+    exit 1
+  fi
+  approve_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+    -X POST -H 'Content-Type: application/json' -d '{}' \
+    "${WEB_URL%/}/api/v1/repositories/${repo_id}/test-generations/${gen_id}/approve")"
+  echo "${approve_body}" | grep -q '"status":"approved"' || {
+    rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+    echo "FAIL: approve endpoint did not return approved status: ${approve_body}" >&2
+    exit 1
+  }
+  saved_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+    -X POST -H 'Content-Type: application/json' -d '{}' \
+    "${WEB_URL%/}/api/v1/repositories/${repo_id}/test-generations/${gen_id}/save-approved")"
+  echo "${saved_body}" | grep -q '"savedCount":9' || {
+    rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+    echo "FAIL: save-approved did not persist 9 approved tests: ${saved_body}" >&2
+    exit 1
+  }
+fi
+
+# TEA-13: Execution API (T057) + cross-org isolation
+exec_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"branch":"main","language":"Python","framework":"pytest","testTargets":["tests/test_smoke.py"]}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/executions")"
+exec_code="$(echo "${exec_resp}" | tail -n 1)"
+exec_body="$(echo "${exec_resp}" | sed '$d')"
+if [[ "${exec_code}" != "201" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 201 creating test execution, got ${exec_code}: ${exec_body}" >&2
+  exit 1
+fi
+echo "${exec_body}" | grep -q '"environment":"python-3.12"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: execution response missing python-3.12 environment: ${exec_body}" >&2
+  exit 1
+}
+exec_id="$(echo "${exec_body}" | sed -n 's/.*"executionId":"\([^"]*\)".*/\1/p' | head -n 1)"
+exec_get_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/executions/${exec_id}")"
+echo "${exec_get_body}" | grep -q "${exec_id}" || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: GET execution did not return ${exec_id}: ${exec_get_body}" >&2
+  exit 1
+}
+foreign_exec_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/executions/${exec_id}")"
+if [[ "${foreign_exec_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider execution access, got ${foreign_exec_code}" >&2
+  exit 1
+fi
 
 foreign_gen_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
   "${WEB_URL%/}/api/v1/repositories/${repo_id}/test-generations")"

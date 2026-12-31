@@ -119,8 +119,10 @@ function createFakeGenerationDb() {
         status: values[7],
         validation_status: values[8],
         validation_issues: JSON.parse(String(values[9])),
-        conventions_used: JSON.parse(String(values[10])),
-        generated_tests: JSON.parse(String(values[11])),
+        validation_pipeline: JSON.parse(String(values[10])),
+        assertion_basis: JSON.parse(String(values[11])),
+        conventions_used: JSON.parse(String(values[12])),
+        generated_tests: JSON.parse(String(values[13])),
         created_at: new Date(),
         updated_at: new Date(),
       };

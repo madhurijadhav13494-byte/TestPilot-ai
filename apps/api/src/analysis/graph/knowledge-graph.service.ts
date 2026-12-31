@@ -4,6 +4,7 @@ import { assertValidOrganizationId } from '../../common/rbac';
 import { OrganizationsService } from '../../organizations';
 import { graphSearchQuerySchema } from '../analysis.schemas';
 import type {
+  CallGraphEdge,
   CodeEdgeSummary,
   CodeEdgeType,
   CodeNodeSummary,
@@ -15,7 +16,7 @@ import type {
   ParsedClass,
   ParsedFunction,
 } from '../analysis.types';
-import { detectLanguageForFile } from '../detect';
+import { detectLanguageForFile, isTestFilePath } from '../detect';
 
 interface CodeNodeRow {
   id: string;
@@ -53,6 +54,7 @@ export interface PersistGraphInput {
   endpoints: IdentifiedEndpoint[];
   models: IdentifiedModel[];
   dependencies: ModuleDependencyEdge[];
+  callGraph?: CallGraphEdge[];
 }
 
 function toNodeSummary(row: CodeNodeRow): CodeNodeSummary {
@@ -97,6 +99,8 @@ export class KnowledgeGraphService {
     input: PersistGraphInput,
   ): Promise<{ nodesCount: number; edgesCount: number }> {
     const fileNodeIds = new Map<string, string>();
+    const functionNodeIds = new Map<string, string>();
+    const functionNodeIdsByName = new Map<string, string>();
     const moduleNodeIds = new Map<string, string>();
     let nodesCount = 0;
     let edgesCount = 0;
@@ -163,14 +167,27 @@ export class KnowledgeGraphService {
 
     for (const filePath of input.filePaths) {
       const name = filePath.split('/').pop() ?? filePath;
+      const language = detectLanguageForFile(filePath);
       const nodeId = await insertNode({
         nodeType: 'file',
         name,
         qualifiedName: filePath,
         filePath,
-        language: detectLanguageForFile(filePath),
+        language,
       });
       fileNodeIds.set(filePath, nodeId);
+
+      if (isTestFilePath(filePath)) {
+        const testNodeId = await insertNode({
+          nodeType: 'test',
+          name,
+          qualifiedName: `test:${filePath}`,
+          filePath,
+          language,
+          metadata: { kind: 'test_file' },
+        });
+        await insertEdge(nodeId, testNodeId, 'contains', { kind: 'test_suite' });
+      }
     }
 
     for (const fn of input.functions) {
@@ -184,14 +201,35 @@ export class KnowledgeGraphService {
         language: fn.language,
         metadata: {
           params: fn.params,
+          signature: fn.signature ?? null,
           isAsync: fn.isAsync,
           isExported: fn.isExported,
           cyclomaticComplexity: fn.cyclomaticComplexity,
         },
       });
+      functionNodeIds.set(`${fn.filePath}#${fn.name}`, fnNodeId);
+      if (!functionNodeIdsByName.has(fn.name)) {
+        functionNodeIdsByName.set(fn.name, fnNodeId);
+      }
       const parentId = fileNodeIds.get(fn.filePath);
       if (parentId) {
         await insertEdge(parentId, fnNodeId, 'contains');
+      }
+    }
+
+    for (const call of input.callGraph ?? []) {
+      const callerId =
+        functionNodeIds.get(`${call.filePath}#${call.caller}`) ??
+        functionNodeIdsByName.get(call.caller);
+      const calleeId =
+        functionNodeIds.get(`${call.filePath}#${call.callee}`) ??
+        functionNodeIdsByName.get(call.callee);
+      if (callerId && calleeId && callerId !== calleeId) {
+        await insertEdge(callerId, calleeId, 'calls', {
+          filePath: call.filePath,
+          line: call.line,
+          language: call.language,
+        });
       }
     }
 

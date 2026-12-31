@@ -173,6 +173,7 @@ export function KnowledgeGraphPage({
             <option value="class">Class</option>
             <option value="endpoint">Endpoint</option>
             <option value="model">Model</option>
+            <option value="test">Test</option>
           </select>
           <input
             type="text"
@@ -217,21 +218,29 @@ export function KnowledgeGraphPage({
             </span>
           </div>
           <ul className="org-list" data-testid="graph-nodes-list">
-            {result.nodes.map((node) => (
-              <li key={node.id} className="org-list-row" data-testid={`graph-node-${node.id}`}>
-                <div>
-                  <div className="hero-badge-row">
-                    <span className="badge">{node.nodeType}</span>
-                    <strong>{node.name}</strong>
-                    {node.language && <span className="module-planned-item">{node.language}</span>}
+            {result.nodes.map((node) => {
+              const nodeEdges = result.edges.filter(
+                (edge) => edge.sourceNodeId === node.id || edge.targetNodeId === node.id,
+              );
+              return (
+                <li key={node.id} className="org-list-row" data-testid={`graph-node-${node.id}`}>
+                  <div>
+                    <div className="hero-badge-row">
+                      <span className="badge">{node.nodeType}</span>
+                      <strong>{node.name}</strong>
+                      {node.language && <span className="module-planned-item">{node.language}</span>}
+                      {nodeEdges.length > 0 && (
+                        <span className="badge">{nodeEdges.length} connections</span>
+                      )}
+                    </div>
+                    <p className="feature-card-body">
+                      <code>{node.filePath}</code>
+                      {node.lineStart ? `:${node.lineStart}` : ''}
+                    </p>
                   </div>
-                  <p className="feature-card-body">
-                    <code>{node.filePath}</code>
-                    {node.lineStart ? `:${node.lineStart}` : ''}
-                  </p>
-                </div>
-              </li>
-            ))}
+                </li>
+              );
+            })}
           </ul>
         </article>
       )}

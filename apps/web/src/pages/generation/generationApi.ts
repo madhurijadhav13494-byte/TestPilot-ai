@@ -128,3 +128,32 @@ export async function reviewTestGeneration(
   }
   return (await res.json()) as TestGenerationResponse;
 }
+
+export async function saveApprovedTests(
+  repositoryId: string,
+  generationId: string,
+): Promise<{
+  generationId: string;
+  repositoryId: string;
+  savedCount: number;
+  skippedUnapprovedCount: number;
+}> {
+  const res = await fetch(
+    `/api/v1/repositories/${encodeURIComponent(repositoryId)}/test-generations/${encodeURIComponent(generationId)}/save-approved`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({}),
+    },
+  );
+  if (!res.ok) {
+    throw await parseError(res, 'Unable to save approved tests.');
+  }
+  return (await res.json()) as {
+    generationId: string;
+    repositoryId: string;
+    savedCount: number;
+    skippedUnapprovedCount: number;
+  };
+}

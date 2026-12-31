@@ -47,11 +47,16 @@ export class UsersController {
     content: `
 import { describe } from 'vitest';
 
+function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
 export function validateEmail(email: string): boolean {
-  if (!email) {
+  const cleaned = normalizeEmail(email);
+  if (!cleaned) {
     return false;
   }
-  return email.includes('@') && email.includes('.');
+  return cleaned.includes('@') && cleaned.includes('.');
 }
 
 export class UsersService {
@@ -59,6 +64,19 @@ export class UsersService {
     return [];
   }
 }
+`,
+  },
+  {
+    path: 'src/users/users.service.spec.ts',
+    content: `
+import { describe, expect, it } from 'vitest';
+import { validateEmail } from './users.service';
+
+describe('validateEmail', () => {
+  it('accepts valid email', () => {
+    expect(validateEmail('a@b.com')).toBe(true);
+  });
+});
 `,
   },
   {
@@ -124,15 +142,17 @@ function createFakeAnalysisDb() {
         status: 'completed',
         languages: JSON.parse(String(values[6])),
         frameworks: JSON.parse(String(values[7])),
-        functions: JSON.parse(String(values[8])),
-        classes: JSON.parse(String(values[9])),
-        imports: JSON.parse(String(values[10])),
-        dependencies: JSON.parse(String(values[11])),
-        endpoints: JSON.parse(String(values[12])),
-        models: JSON.parse(String(values[13])),
-        complexity: JSON.parse(String(values[14])),
-        conventions: JSON.parse(String(values[15])),
-        summary: JSON.parse(String(values[16])),
+        file_structure: JSON.parse(String(values[8])),
+        functions: JSON.parse(String(values[9])),
+        classes: JSON.parse(String(values[10])),
+        imports: JSON.parse(String(values[11])),
+        dependencies: JSON.parse(String(values[12])),
+        call_graph: JSON.parse(String(values[13])),
+        endpoints: JSON.parse(String(values[14])),
+        models: JSON.parse(String(values[15])),
+        complexity: JSON.parse(String(values[16])),
+        conventions: JSON.parse(String(values[17])),
+        summary: JSON.parse(String(values[18])),
         error: null,
         started_at: new Date(),
         completed_at: new Date(),
@@ -214,7 +234,7 @@ function createFakeAnalysisDb() {
       }
       if (sql.includes('node_type = $')) {
         const typeVal = values.find((v) =>
-          ['file', 'module', 'function', 'class', 'endpoint', 'model'].includes(String(v)),
+          ['file', 'module', 'function', 'class', 'endpoint', 'model', 'test'].includes(String(v)),
         );
         if (typeVal) filtered = filtered.filter((n) => n.node_type === typeVal);
       }
@@ -251,12 +271,19 @@ describe('Code analysis & knowledge graph (T037-T044)', () => {
     expect(detection.languages.map((l) => l.name)).toContain('SQL');
     expect(detection.frameworks.map((f) => f.name)).toContain('NestJS');
     expect(detection.frameworks.map((f) => f.name)).toContain('Vitest');
+    expect(detection.fileStructure.rootDirectories).toEqual(['db', 'src']);
+    expect(detection.fileStructure.testFiles).toContain('src/users/users.service.spec.ts');
 
     const ast = parseRepositoryFiles(SAMPLE_FILES);
-    expect(ast.functions.map((f) => f.name)).toContain('validateEmail');
+    const validateFn = ast.functions.find((f) => f.name === 'validateEmail');
+    expect(validateFn).toBeDefined();
+    expect(validateFn?.signature).toContain('function validateEmail');
     expect(ast.classes.map((c) => c.name)).toContain('UsersController');
     expect(ast.classes.map((c) => c.name)).toContain('UsersService');
     expect(ast.dependencies.some((d) => d.isInternal && d.toModule === './users.service')).toBe(true);
+    expect(
+      ast.callGraph.some((c) => c.caller === 'validateEmail' && c.callee === 'normalizeEmail'),
+    ).toBe(true);
 
     const symbols = identifyEndpointsAndModels(SAMPLE_FILES);
     expect(symbols.endpoints.map((e) => `${e.method} ${e.path}`)).toEqual([
@@ -266,11 +293,13 @@ describe('Code analysis & knowledge graph (T037-T044)', () => {
     expect(symbols.models[0]).toMatchObject({ name: 'users', kind: 'sql_table' });
 
     const complexity = analyzeComplexity(SAMPLE_FILES, ast.functions);
-    expect(complexity.totalFiles).toBe(3);
+    expect(complexity.totalFiles).toBe(4);
     expect(complexity.maxCyclomaticComplexity).toBeGreaterThanOrEqual(2);
 
     const combined = runStaticAnalysis(SAMPLE_FILES);
     expect(combined.endpoints).toHaveLength(2);
+    expect(combined.fileStructure.totalFiles).toBe(4);
+    expect(combined.callGraph.length).toBeGreaterThanOrEqual(1);
   });
 
   it('persists analysis, enqueues worker job, indexes graph nodes/edges, and enforces tenant isolation', async () => {
@@ -296,8 +325,12 @@ describe('Code analysis & knowledge graph (T037-T044)', () => {
     expect(res.workerJobId).toBe('99999999-9999-4999-8999-999999999901');
     expect(res.summary.endpointsCount).toBe(2);
     expect(res.summary.modelsCount).toBe(1);
+    expect(res.summary.callEdgesCount).toBeGreaterThanOrEqual(1);
+    expect(res.summary.testFilesCount).toBe(1);
     expect(res.summary.nodesCount).toBeGreaterThan(5);
     expect(res.summary.edgesCount).toBeGreaterThan(4);
+    expect(res.fileStructure.rootDirectories).toEqual(['db', 'src']);
+    expect(db.edges.some((e) => e.edge_type === 'calls')).toBe(true);
 
     // Graph search returns matching endpoint nodes + connected edges
     const search = await graph.searchGraph(USER_ADMIN_A, REPO_A, {
@@ -306,6 +339,17 @@ describe('Code analysis & knowledge graph (T037-T044)', () => {
     });
     expect(search.totalNodes).toBe(2);
     expect(search.edges.length).toBeGreaterThanOrEqual(2);
+
+    // Graph search returns test nodes with connections
+    const testSearch = await graph.searchGraph(USER_ADMIN_A, REPO_A, {
+      q: 'users',
+      nodeType: 'test',
+    });
+    expect(testSearch.totalNodes).toBe(1);
+    expect(testSearch.edges.length).toBeGreaterThanOrEqual(1);
+
+    // Raw source code content is never exposed in analysis responses (FR-011)
+    expect(JSON.stringify(res)).not.toContain('CREATE TABLE IF NOT EXISTS users');
 
     // Cross-org access rejected with 404
     await expect(analysisService.listAnalyses(USER_ADMIN_B, REPO_A)).rejects.toBeInstanceOf(

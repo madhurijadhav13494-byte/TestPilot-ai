@@ -3,7 +3,51 @@ import type {
   DetectedConventions,
   DetectedFramework,
   DetectedLanguage,
+  FileStructureSummary,
 } from '../analysis.types';
+
+export function isTestFilePath(filePath: string): boolean {
+  return /(\.(spec|test)\.(ts|tsx|js|jsx|mjs|cjs)|_test\.(py|go)|test_[^/]+\.py|Test\.java|Tests\.java)$/i.test(
+    filePath,
+  );
+}
+
+export function detectFileStructure(files: AnalysisFileInput[]): FileStructureSummary {
+  const dirSet = new Set<string>();
+  const rootDirSet = new Set<string>();
+  const testFiles: string[] = [];
+  const sourceFiles: string[] = [];
+  let maxDepth = 0;
+
+  for (const file of files) {
+    const normalized = file.path.replace(/^\/+/, '').replace(/\\/g, '/');
+    const parts = normalized.split('/').filter(Boolean);
+    if (parts.length > maxDepth) {
+      maxDepth = parts.length;
+    }
+    if (parts.length > 1) {
+      rootDirSet.add(parts[0]);
+      for (let i = 1; i < parts.length; i += 1) {
+        dirSet.add(parts.slice(0, i).join('/'));
+      }
+    }
+    if (isTestFilePath(normalized)) {
+      testFiles.push(normalized);
+    } else {
+      sourceFiles.push(normalized);
+    }
+  }
+
+  return {
+    totalFiles: files.length,
+    totalDirectories: dirSet.size,
+    maxDepth,
+    rootDirectories: Array.from(rootDirSet).sort(),
+    directories: Array.from(dirSet).sort().slice(0, 200),
+    testFiles: testFiles.sort(),
+    sourceFiles: sourceFiles.sort(),
+  };
+}
 
 const EXTENSION_TO_LANGUAGE: Record<string, string> = {
   '.ts': 'TypeScript',
@@ -157,6 +201,7 @@ export function detectLanguagesAndFrameworks(files: AnalysisFileInput[]): {
   languages: DetectedLanguage[];
   frameworks: DetectedFramework[];
   conventions: DetectedConventions;
+  fileStructure: FileStructureSummary;
 } {
   const langCounts = new Map<string, { count: number; extensions: Set<string> }>();
   const frameworkEvidence = new Map<
@@ -267,6 +312,7 @@ export function detectLanguagesAndFrameworks(files: AnalysisFileInput[]): {
   return {
     languages,
     frameworks,
+    fileStructure: detectFileStructure(files),
     conventions: {
       primaryLanguage,
       primaryTestFramework,

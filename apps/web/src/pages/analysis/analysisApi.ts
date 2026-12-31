@@ -80,9 +80,26 @@ export interface RepositoryAnalysisResponse {
   status: string;
   languages: DetectedLanguage[];
   frameworks: DetectedFramework[];
+  fileStructure?: {
+    totalFiles: number;
+    totalDirectories: number;
+    maxDepth: number;
+    rootDirectories: string[];
+    directories: string[];
+    testFiles: string[];
+    sourceFiles: string[];
+  };
   functions: ParsedFunction[];
   classes: ParsedClass[];
   dependencies: ModuleDependencyEdge[];
+  callGraph?: Array<{
+    caller: string;
+    callee: string;
+    filePath: string;
+    line: number;
+    language: string;
+    isInternal: boolean;
+  }>;
   endpoints: IdentifiedEndpoint[];
   models: IdentifiedModel[];
   complexity: ComplexityReport;
@@ -93,6 +110,8 @@ export interface RepositoryAnalysisResponse {
     dependenciesCount: number;
     endpointsCount: number;
     modelsCount: number;
+    callEdgesCount?: number;
+    testFilesCount?: number;
     nodesCount: number;
     edgesCount: number;
   };

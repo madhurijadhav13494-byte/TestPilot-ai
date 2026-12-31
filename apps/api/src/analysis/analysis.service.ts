@@ -12,10 +12,12 @@ import { runAnalysisSchema } from './analysis.schemas';
 import type {
   AnalysisFileInput,
   AnalysisSummaryStats,
+  CallGraphEdge,
   ComplexityReport,
   DetectedConventions,
   DetectedFramework,
   DetectedLanguage,
+  FileStructureSummary,
   IdentifiedEndpoint,
   IdentifiedModel,
   ModuleDependencyEdge,
@@ -41,10 +43,12 @@ interface AnalysisRow {
   status: string;
   languages: DetectedLanguage[];
   frameworks: DetectedFramework[];
+  file_structure?: FileStructureSummary | null;
   functions: ParsedFunction[];
   classes: ParsedClass[];
   imports: ParsedImport[];
   dependencies: ModuleDependencyEdge[];
+  call_graph?: CallGraphEdge[] | null;
   endpoints: IdentifiedEndpoint[];
   models: IdentifiedModel[];
   complexity: ComplexityReport;
@@ -78,10 +82,20 @@ function toAnalysisResponse(row: AnalysisRow): RepositoryAnalysisResponse {
     status,
     languages: Array.isArray(row.languages) ? row.languages : [],
     frameworks: Array.isArray(row.frameworks) ? row.frameworks : [],
+    fileStructure: row.file_structure ?? {
+      totalFiles: 0,
+      totalDirectories: 0,
+      maxDepth: 0,
+      rootDirectories: [],
+      directories: [],
+      testFiles: [],
+      sourceFiles: [],
+    },
     functions: Array.isArray(row.functions) ? row.functions : [],
     classes: Array.isArray(row.classes) ? row.classes : [],
     imports: Array.isArray(row.imports) ? row.imports : [],
     dependencies: Array.isArray(row.dependencies) ? row.dependencies : [],
+    callGraph: Array.isArray(row.call_graph) ? row.call_graph : [],
     endpoints: Array.isArray(row.endpoints) ? row.endpoints : [],
     models: Array.isArray(row.models) ? row.models : [],
     complexity: row.complexity ?? {
@@ -122,19 +136,21 @@ function toAnalysisResponse(row: AnalysisRow): RepositoryAnalysisResponse {
 }
 
 export function runStaticAnalysis(files: AnalysisFileInput[]) {
-  const { languages, frameworks, conventions } = detectLanguagesAndFrameworks(files);
-  const { functions, classes, imports, dependencies } = parseRepositoryFiles(files);
+  const { languages, frameworks, conventions, fileStructure } = detectLanguagesAndFrameworks(files);
+  const { functions, classes, imports, dependencies, callGraph } = parseRepositoryFiles(files);
   const { endpoints, models } = identifyEndpointsAndModels(files);
   const complexity = analyzeComplexity(files, functions);
 
   return {
     languages,
     frameworks,
+    fileStructure,
     conventions,
     functions,
     classes,
     imports,
     dependencies,
+    callGraph,
     endpoints,
     models,
     complexity,
@@ -252,6 +268,8 @@ export class AnalysisService {
         dependenciesCount: result.dependencies.length,
         endpointsCount: result.endpoints.length,
         modelsCount: result.models.length,
+        callEdgesCount: result.callGraph.length,
+        testFilesCount: result.fileStructure.testFiles.length,
         nodesCount: 0,
         edgesCount: 0,
       };
@@ -259,13 +277,13 @@ export class AnalysisService {
       const insertRes = await client.query<AnalysisRow>(
         `INSERT INTO repository_analyses (
            organization_id, repository_id, requested_by, worker_job_id, branch, commit_sha,
-           status, languages, frameworks, functions, classes, imports, dependencies,
-           endpoints, models, complexity, conventions, summary, started_at, completed_at
+           status, languages, frameworks, file_structure, functions, classes, imports, dependencies,
+           call_graph, endpoints, models, complexity, conventions, summary, started_at, completed_at
          )
          VALUES (
            $1, $2, $3, $4, $5, $6,
-           'completed', $7::jsonb, $8::jsonb, $9::jsonb, $10::jsonb, $11::jsonb, $12::jsonb,
-           $13::jsonb, $14::jsonb, $15::jsonb, $16::jsonb, $17::jsonb, NOW(), NOW()
+           'completed', $7::jsonb, $8::jsonb, $9::jsonb, $10::jsonb, $11::jsonb, $12::jsonb, $13::jsonb,
+           $14::jsonb, $15::jsonb, $16::jsonb, $17::jsonb, $18::jsonb, $19::jsonb, NOW(), NOW()
          )
          RETURNING *`,
         [
@@ -277,10 +295,12 @@ export class AnalysisService {
           parsed.data.commitSha ?? null,
           JSON.stringify(result.languages),
           JSON.stringify(result.frameworks),
+          JSON.stringify(result.fileStructure),
           JSON.stringify(result.functions),
           JSON.stringify(result.classes),
           JSON.stringify(result.imports),
           JSON.stringify(result.dependencies),
+          JSON.stringify(result.callGraph),
           JSON.stringify(result.endpoints),
           JSON.stringify(result.models),
           JSON.stringify(result.complexity),
@@ -300,6 +320,7 @@ export class AnalysisService {
         endpoints: result.endpoints,
         models: result.models,
         dependencies: result.dependencies,
+        callGraph: result.callGraph,
       });
 
       const finalSummary: AnalysisSummaryStats = {

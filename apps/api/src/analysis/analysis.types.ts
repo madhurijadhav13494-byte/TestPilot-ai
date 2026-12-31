@@ -23,10 +23,30 @@ export interface ParsedFunction {
   lineStart: number;
   lineEnd: number;
   params: string[];
+  signature?: string;
   isAsync: boolean;
   isExported: boolean;
   language: string;
   cyclomaticComplexity: number;
+}
+
+export interface CallGraphEdge {
+  caller: string;
+  callee: string;
+  filePath: string;
+  line: number;
+  language: string;
+  isInternal: boolean;
+}
+
+export interface FileStructureSummary {
+  totalFiles: number;
+  totalDirectories: number;
+  maxDepth: number;
+  rootDirectories: string[];
+  directories: string[];
+  testFiles: string[];
+  sourceFiles: string[];
 }
 
 export interface ParsedClass {
@@ -107,7 +127,14 @@ export interface DetectedConventions {
   assertionLibrary: string;
 }
 
-export type CodeNodeType = 'file' | 'module' | 'function' | 'class' | 'endpoint' | 'model';
+export type CodeNodeType =
+  | 'file'
+  | 'module'
+  | 'function'
+  | 'class'
+  | 'endpoint'
+  | 'model'
+  | 'test';
 export type CodeEdgeType =
   | 'contains'
   | 'imports'
@@ -150,6 +177,8 @@ export interface AnalysisSummaryStats {
   dependenciesCount: number;
   endpointsCount: number;
   modelsCount: number;
+  callEdgesCount?: number;
+  testFilesCount?: number;
   nodesCount: number;
   edgesCount: number;
 }
@@ -166,10 +195,12 @@ export interface RepositoryAnalysisResponse {
   status: 'queued' | 'running' | 'completed' | 'failed';
   languages: DetectedLanguage[];
   frameworks: DetectedFramework[];
+  fileStructure: FileStructureSummary;
   functions: ParsedFunction[];
   classes: ParsedClass[];
   imports: ParsedImport[];
   dependencies: ModuleDependencyEdge[];
+  callGraph: CallGraphEdge[];
   endpoints: IdentifiedEndpoint[];
   models: IdentifiedModel[];
   complexity: ComplexityReport;

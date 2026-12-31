@@ -1,5 +1,6 @@
 import type {
   AnalysisFileInput,
+  CallGraphEdge,
   ModuleDependencyEdge,
   ParsedClass,
   ParsedFunction,
@@ -176,6 +177,7 @@ function parseTsOrJs(file: AnalysisFileInput, language: string): ParsedFileAst {
         lineStart: lineNo,
         lineEnd,
         params: splitParams(fnMatch[4]),
+        signature: line.trim().replace(/\{\s*$/, '').trim(),
         isAsync: Boolean(fnMatch[2]),
         isExported: Boolean(fnMatch[1]),
         language,
@@ -197,6 +199,7 @@ function parseTsOrJs(file: AnalysisFileInput, language: string): ParsedFileAst {
         lineStart: lineNo,
         lineEnd,
         params: splitParams(arrowMatch[4]),
+        signature: line.trim().replace(/\{\s*$/, '').trim(),
         isAsync: Boolean(arrowMatch[3]),
         isExported: Boolean(arrowMatch[1]),
         language,
@@ -287,6 +290,7 @@ function parsePython(file: AnalysisFileInput, language: string): ParsedFileAst {
         lineStart: lineNo,
         lineEnd,
         params: splitParams(fnMatch[3]),
+        signature: line.trim().replace(/:\s*$/, '').trim(),
         isAsync: Boolean(fnMatch[1]),
         isExported: !fnMatch[2].startsWith('_'),
         language,
@@ -308,6 +312,7 @@ function parsePython(file: AnalysisFileInput, language: string): ParsedFileAst {
 function parseGeneric(file: AnalysisFileInput, language: string): ParsedFileAst {
   const lines = file.content.split(/\r?\n/);
   const functions: ParsedFunction[] = [];
+  const classes: ParsedClass[] = [];
   const imports: ParsedImport[] = [];
 
   for (let i = 0; i < lines.length; i += 1) {
@@ -325,6 +330,7 @@ function parseGeneric(file: AnalysisFileInput, language: string): ParsedFileAst 
           lineStart: lineNo,
           lineEnd,
           params: splitParams(goFn[2]),
+          signature: line.trim().replace(/\{\s*$/, '').trim(),
           isAsync: false,
           isExported: /^[A-Z]/.test(goFn[1]),
           language,
@@ -342,6 +348,64 @@ function parseGeneric(file: AnalysisFileInput, language: string): ParsedFileAst 
           language,
         });
       }
+    } else if (language === 'Java') {
+      const javaImp = line.match(/^\s*import\s+(?:static\s+)?([\w.*]+)\s*;/);
+      if (javaImp) {
+        imports.push({
+          filePath: file.path,
+          source: javaImp[1],
+          specifiers: [],
+          isRelative: false,
+          line: lineNo,
+          language,
+        });
+        continue;
+      }
+      const javaCls = line.match(
+        /^\s*(?:public\s+|protected\s+|private\s+)?(?:abstract\s+|final\s+)?class\s+(\w+)(?:\s+extends\s+(\w+))?/,
+      );
+      if (javaCls) {
+        const lineEnd = estimateBlockEnd(lines, i, false);
+        const body = lines.slice(i, lineEnd).join('\n');
+        const methods: string[] = [];
+        const methodRegex =
+          /^\s*(?:public|private|protected|static|final|\s)+[\w<>[\]]+\s+(\w+)\s*\([^)]*\)\s*(?:throws\s+[\w,\s]+)?\{/gm;
+        for (const m of body.matchAll(methodRegex)) {
+          if (m[1] !== javaCls[1] && !methods.includes(m[1])) {
+            methods.push(m[1]);
+          }
+        }
+        classes.push({
+          name: javaCls[1],
+          filePath: file.path,
+          lineStart: lineNo,
+          lineEnd,
+          extendsName: javaCls[2] ?? null,
+          methods,
+          isExported: /\bpublic\b/.test(line),
+          language,
+        });
+        continue;
+      }
+      const javaFn = line.match(
+        /^\s*(?:public|private|protected|static|final|\s)+[\w<>[\]]+\s+(\w+)\s*\(([^)]*)\)\s*(?:throws\s+[\w,\s]+)?\{/,
+      );
+      if (javaFn && !new Set(['if', 'for', 'while', 'switch', 'catch']).has(javaFn[1])) {
+        const lineEnd = estimateBlockEnd(lines, i, false);
+        const snippet = lines.slice(i, lineEnd).join('\n');
+        functions.push({
+          name: javaFn[1],
+          filePath: file.path,
+          lineStart: lineNo,
+          lineEnd,
+          params: splitParams(javaFn[2]),
+          signature: line.trim().replace(/\{\s*$/, '').trim(),
+          isAsync: false,
+          isExported: /\bpublic\b/.test(line),
+          language,
+          cyclomaticComplexity: computeCyclomaticForSnippet(snippet),
+        });
+      }
     }
   }
 
@@ -352,7 +416,78 @@ function parseGeneric(file: AnalysisFileInput, language: string): ParsedFileAst 
     resolvedPath: null,
   }));
 
-  return { filePath: file.path, language, functions, classes: [], imports, dependencies };
+  return { filePath: file.path, language, functions, classes, imports, dependencies };
+}
+
+const CALL_KEYWORDS = new Set([
+  'if',
+  'else',
+  'for',
+  'while',
+  'switch',
+  'case',
+  'catch',
+  'return',
+  'throw',
+  'new',
+  'typeof',
+  'instanceof',
+  'function',
+  'class',
+  'import',
+  'export',
+  'def',
+  'elif',
+  'except',
+  'print',
+  'func',
+  'super',
+  'constructor',
+  'await',
+  'describe',
+  'it',
+  'test',
+  'expect',
+  'assert',
+]);
+
+export function extractCallGraph(
+  files: AnalysisFileInput[],
+  functions: ParsedFunction[],
+): CallGraphEdge[] {
+  const fileMap = new Map(files.map((f) => [f.path, f.content.split(/\r?\n/)]));
+  const knownFunctions = new Set(functions.map((f) => f.name));
+  const callGraph: CallGraphEdge[] = [];
+  const seen = new Set<string>();
+
+  for (const fn of functions) {
+    const lines = fileMap.get(fn.filePath);
+    if (!lines) continue;
+    const startIdx = Math.max(0, fn.lineStart);
+    const endIdx = Math.min(lines.length, fn.lineEnd);
+    for (let i = startIdx; i < endIdx; i += 1) {
+      const line = lines[i];
+      if (/^\s*(\/\/|#|\/\*|\*)/.test(line)) continue;
+      for (const match of line.matchAll(/\b([a-zA-Z_]\w*)\s*\(/g)) {
+        const callee = match[1];
+        if (!callee || callee === fn.name || CALL_KEYWORDS.has(callee)) continue;
+        if (!knownFunctions.has(callee)) continue;
+        const key = `${fn.filePath}#${fn.name}->${callee}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        callGraph.push({
+          caller: fn.name,
+          callee,
+          filePath: fn.filePath,
+          line: i + 1,
+          language: fn.language,
+          isInternal: true,
+        });
+      }
+    }
+  }
+
+  return callGraph;
 }
 
 const STRUCTURAL_ADAPTER: ParserAdapter = {
@@ -378,6 +513,7 @@ export function parseRepositoryFiles(
   classes: ParsedClass[];
   imports: ParsedImport[];
   dependencies: ModuleDependencyEdge[];
+  callGraph: CallGraphEdge[];
 } {
   const parsedFiles: ParsedFileAst[] = [];
   const functions: ParsedFunction[] = [];
@@ -395,5 +531,7 @@ export function parseRepositoryFiles(
     dependencies.push(...ast.dependencies);
   }
 
-  return { parsedFiles, functions, classes, imports, dependencies };
+  const callGraph = extractCallGraph(files, functions);
+
+  return { parsedFiles, functions, classes, imports, dependencies, callGraph };
 }

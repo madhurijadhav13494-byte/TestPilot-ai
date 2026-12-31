@@ -352,6 +352,18 @@ export function AnalysisPage({
                       {latest.summary.nodesCount} nodes / {latest.summary.edgesCount} edges
                     </dd>
                   </div>
+                  <div className="status-meta-row">
+                    <dt>Call graph edges</dt>
+                    <dd>{latest.summary.callEdgesCount ?? latest.callGraph?.length ?? 0}</dd>
+                  </div>
+                  <div className="status-meta-row">
+                    <dt>Directories / tests</dt>
+                    <dd>
+                      {latest.fileStructure?.totalDirectories ?? 0} dirs /{' '}
+                      {latest.summary.testFilesCount ?? latest.fileStructure?.testFiles.length ?? 0}{' '}
+                      tests
+                    </dd>
+                  </div>
                 </dl>
               </article>
 
