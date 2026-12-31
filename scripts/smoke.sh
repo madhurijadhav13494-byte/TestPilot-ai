@@ -24,6 +24,29 @@ echo "${api_body}" | grep -q '"service":"api"' || {
   echo "FAIL: API health service field unexpected: ${api_body}" >&2
   exit 1
 }
+echo "${api_body}" | grep -q '"database":{"status":"ok"' || {
+  echo "FAIL: API health database check not ok: ${api_body}" >&2
+  exit 1
+}
+
+echo "Checking API database health at ${API_URL}/api/v1/health/database..."
+db_body="$(curl -fsS --max-time 10 "${API_URL%/}/api/v1/health/database")"
+echo "${db_body}" | grep -q '"status":"ok"' || {
+  echo "FAIL: API database health payload unexpected: ${db_body}" >&2
+  exit 1
+}
+echo "${db_body}" | grep -q '"table":"schema_migrations"' || {
+  echo "FAIL: API database migrations table missing: ${db_body}" >&2
+  exit 1
+}
+echo "${db_body}" | grep -q '"tableExists":true' || {
+  echo "FAIL: API database schema_migrations table not created: ${db_body}" >&2
+  exit 1
+}
+echo "${db_body}" | grep -q '"pendingCount":0' || {
+  echo "FAIL: API database has pending migrations: ${db_body}" >&2
+  exit 1
+}
 
 echo "Checking web health at ${WEB_URL}/health..."
 web_health="$(curl -fsS --max-time 10 "${WEB_URL%/}/health")"
@@ -40,6 +63,17 @@ echo "${proxy_api_body}" | grep -q '"status":"ok"' || {
 }
 echo "${proxy_api_body}" | grep -q '"service":"api"' || {
   echo "FAIL: proxied API health service field unexpected: ${proxy_api_body}" >&2
+  exit 1
+}
+
+echo "Checking web-to-API proxy database health at ${WEB_URL}/api/v1/health/database..."
+proxy_db_body="$(curl -fsS --max-time 10 "${WEB_URL%/}/api/v1/health/database")"
+echo "${proxy_db_body}" | grep -q '"status":"ok"' || {
+  echo "FAIL: proxied database health payload unexpected: ${proxy_db_body}" >&2
+  exit 1
+}
+echo "${proxy_db_body}" | grep -q '"table":"schema_migrations"' || {
+  echo "FAIL: proxied database migrations table missing: ${proxy_db_body}" >&2
   exit 1
 }
 

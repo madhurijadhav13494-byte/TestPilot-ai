@@ -25,6 +25,7 @@ COPY workers/worker-base/package.json workers/worker-base/package.json
 RUN --mount=type=cache,target=/root/.npm npm install --omit=dev --workspace=@teatpilot/api --include-workspace-root
 
 COPY --from=builder /app/apps/api/dist ./apps/api/dist
+COPY db/migrations ./db/migrations
 
 WORKDIR /app/apps/api
 EXPOSE 3000

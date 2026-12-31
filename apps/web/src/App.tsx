@@ -1,8 +1,36 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 export type Theme = 'light' | 'dark';
 
-type ApiStatus = 'loading' | 'connected' | 'unavailable';
+type ConnectionState = 'loading' | 'connected' | 'unavailable';
+
+interface MigrationStatusPayload {
+  table: string;
+  tableExists: boolean;
+  directory: string;
+  appliedCount: number;
+  pendingCount: number;
+  applied: string[];
+  pending: string[];
+  latest: string | null;
+}
+
+interface DatabaseHealthPayload {
+  status: 'ok' | 'error';
+  latencyMs?: number;
+  database?: string;
+  serverVersion?: string;
+  migrations?: MigrationStatusPayload;
+  error?: string;
+}
+
+interface ApiHealthPayload {
+  status?: 'ok' | 'error';
+  service?: string;
+  env?: string;
+  timestamp?: string;
+  database?: DatabaseHealthPayload;
+}
 
 const THEME_STORAGE_KEY = 'tesypilot-theme';
 
@@ -83,9 +111,38 @@ const CAPABILITIES = [
   },
 ];
 
+function getMigrationSummary(
+  state: ConnectionState,
+  database?: DatabaseHealthPayload,
+): { label: string; variant: 'ok' | 'warn' | 'error' | 'loading' } {
+  if (state === 'loading') {
+    return { label: 'Checking...', variant: 'loading' };
+  }
+  if (!database || database.status !== 'ok' || !database.migrations) {
+    return { label: 'Unavailable', variant: 'error' };
+  }
+  if (!database.migrations.tableExists) {
+    return { label: 'Not initialized', variant: 'warn' };
+  }
+  if (database.migrations.pendingCount > 0) {
+    return { label: `${database.migrations.pendingCount} pending`, variant: 'warn' };
+  }
+  return { label: 'Up to date', variant: 'ok' };
+}
+
+function pillClass(variant: 'ok' | 'warn' | 'error' | 'loading'): string {
+  if (variant === 'ok') return 'status-pill status-pill--ok';
+  if (variant === 'warn') return 'status-pill status-pill--loading';
+  if (variant === 'error') return 'status-pill status-pill--error';
+  return 'status-pill status-pill--loading';
+}
+
 export function App() {
   const [theme, setTheme] = useState<Theme>(getInitialTheme);
-  const [apiStatus, setApiStatus] = useState<ApiStatus>('loading');
+  const [apiStatus, setApiStatus] = useState<ConnectionState>('loading');
+  const [health, setHealth] = useState<ApiHealthPayload | null>(null);
+  const [requestError, setRequestError] = useState<string | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -96,41 +153,71 @@ export function App() {
     }
   }, [theme]);
 
-  useEffect(() => {
+  const fetchHealth = useCallback(async (signal?: AbortSignal) => {
     if (typeof fetch !== 'function') {
       setApiStatus('unavailable');
+      setHealth(null);
+      setRequestError('Fetch API unavailable in this environment');
       return;
     }
 
-    const controller = new AbortController();
+    setIsRefreshing(true);
+    setRequestError(null);
 
-    fetch('/api/v1/health', { signal: controller.signal })
-      .then((res) => {
+    try {
+      const res = await fetch('/api/v1/health', { signal });
+      let data: ApiHealthPayload | null = null;
+      try {
+        data = (await res.json()) as ApiHealthPayload;
+      } catch {
+        data = null;
+      }
+
+      if (data && typeof data === 'object') {
+        setHealth(data);
+        setApiStatus(res.ok && data.status === 'ok' ? 'connected' : 'unavailable');
         if (!res.ok) {
-          throw new Error(`Unexpected status: ${res.status}`);
+          setRequestError(data.database?.error ?? `Unexpected status: ${res.status}`);
         }
-        return res.json();
-      })
-      .then((data: { status?: string }) => {
-        setApiStatus(data?.status === 'ok' ? 'connected' : 'unavailable');
-      })
-      .catch((err: unknown) => {
-        if (err instanceof DOMException && err.name === 'AbortError') {
-          return;
-        }
+      } else {
+        setHealth(null);
         setApiStatus('unavailable');
-      });
+        setRequestError(`Unexpected status: ${res.status}`);
+      }
+    } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return;
+      }
+      setHealth(null);
+      setApiStatus('unavailable');
+      setRequestError(err instanceof Error ? err.message : 'Network error');
+    } finally {
+      setIsRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchHealth(controller.signal);
 
     return () => {
       controller.abort();
     };
-  }, []);
+  }, [fetchHealth]);
 
   const toggleTheme = () => {
     setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
   };
 
   const isDark = theme === 'dark';
+  const db = health?.database;
+  const dbState: ConnectionState =
+    apiStatus === 'loading'
+      ? 'loading'
+      : db?.status === 'ok'
+        ? 'connected'
+        : 'unavailable';
+  const migrationSummary = getMigrationSummary(dbState, db);
 
   return (
     <div className="app-shell" data-testid="app-shell" data-theme={theme}>
@@ -163,13 +250,13 @@ export function App() {
           <div className="hero-badge-row">
             <span className="badge">Quality Engineering Platform</span>
             <span
-              className={`status-pill ${
+              className={pillClass(
                 apiStatus === 'connected'
-                  ? 'status-pill--ok'
+                  ? 'ok'
                   : apiStatus === 'unavailable'
-                    ? 'status-pill--error'
-                    : 'status-pill--loading'
-              }`}
+                    ? 'error'
+                    : 'loading',
+              )}
               data-testid="api-status"
             >
               {apiStatus === 'connected'
@@ -185,6 +272,129 @@ export function App() {
           <p className="hero-description">
             Autonomous AI-powered software testing and quality engineering platform.
           </p>
+        </section>
+
+        <section
+          className="status-section"
+          aria-labelledby="system-status-heading"
+          data-testid="system-status"
+        >
+          <div className="status-section-header">
+            <div>
+              <h2 id="system-status-heading" className="feature-card-title">
+                System Status
+              </h2>
+              <p className="feature-card-body">
+                Live connectivity and schema migration state reported by the backend API.
+              </p>
+            </div>
+            <button
+              type="button"
+              className="refresh-button"
+              data-testid="refresh-status"
+              onClick={() => void fetchHealth()}
+              disabled={isRefreshing}
+            >
+              {isRefreshing ? 'Refreshing...' : 'Refresh Status'}
+            </button>
+          </div>
+
+          <div className="status-grid">
+            <article className="status-card" data-testid="database-status-card">
+              <div className="status-card-header">
+                <h3 className="feature-card-title">PostgreSQL Database</h3>
+                <span
+                  className={pillClass(
+                    dbState === 'connected'
+                      ? 'ok'
+                      : dbState === 'unavailable'
+                        ? 'error'
+                        : 'loading',
+                  )}
+                  data-testid="database-status"
+                >
+                  {dbState === 'connected'
+                    ? 'Connected'
+                    : dbState === 'unavailable'
+                      ? 'Unavailable'
+                      : 'Checking...'}
+                </span>
+              </div>
+              <dl className="status-meta">
+                <div className="status-meta-row">
+                  <dt>Database</dt>
+                  <dd data-testid="database-name">{db?.database ?? '—'}</dd>
+                </div>
+                <div className="status-meta-row">
+                  <dt>Server Version</dt>
+                  <dd data-testid="database-version">{db?.serverVersion ?? '—'}</dd>
+                </div>
+                <div className="status-meta-row">
+                  <dt>Latency</dt>
+                  <dd data-testid="database-latency">
+                    {typeof db?.latencyMs === 'number' ? `${db.latencyMs} ms` : '—'}
+                  </dd>
+                </div>
+                <div className="status-meta-row">
+                  <dt>Environment</dt>
+                  <dd data-testid="api-env">{health?.env ?? '—'}</dd>
+                </div>
+              </dl>
+              {(db?.error || requestError) && (
+                <p className="status-error-text" data-testid="database-error">
+                  {db?.error ?? requestError}
+                </p>
+              )}
+            </article>
+
+            <article className="status-card" data-testid="migrations-status-card">
+              <div className="status-card-header">
+                <h3 className="feature-card-title">Schema Migrations</h3>
+                <span
+                  className={pillClass(migrationSummary.variant)}
+                  data-testid="migrations-status"
+                >
+                  {migrationSummary.label}
+                </span>
+              </div>
+              <dl className="status-meta">
+                <div className="status-meta-row">
+                  <dt>Tracking Table</dt>
+                  <dd data-testid="migrations-table">{db?.migrations?.table ?? '—'}</dd>
+                </div>
+                <div className="status-meta-row">
+                  <dt>Applied</dt>
+                  <dd data-testid="migrations-applied-count">
+                    {typeof db?.migrations?.appliedCount === 'number'
+                      ? db.migrations.appliedCount
+                      : '—'}
+                  </dd>
+                </div>
+                <div className="status-meta-row">
+                  <dt>Pending</dt>
+                  <dd data-testid="migrations-pending-count">
+                    {typeof db?.migrations?.pendingCount === 'number'
+                      ? db.migrations.pendingCount
+                      : '—'}
+                  </dd>
+                </div>
+                <div className="status-meta-row">
+                  <dt>Latest Migration</dt>
+                  <dd data-testid="migrations-latest">
+                    {db?.migrations
+                      ? (db.migrations.latest ?? 'None applied yet')
+                      : '—'}
+                  </dd>
+                </div>
+              </dl>
+            </article>
+          </div>
+
+          {health?.timestamp && (
+            <p className="status-timestamp" data-testid="status-timestamp">
+              Last checked: {health.timestamp}
+            </p>
+          )}
         </section>
 
         <section className="feature-grid" aria-label="Platform capabilities">

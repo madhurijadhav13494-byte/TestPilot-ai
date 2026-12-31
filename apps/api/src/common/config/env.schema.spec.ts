@@ -20,6 +20,34 @@ describe('validateEnv', () => {
     expect(config.WORKER_TIMEOUT_MS).toBe(300000);
     expect(config.WORKER_MEMORY_MB).toBe(512);
     expect(config.ARTIFACTS_DIR).toBe('./artifacts');
+    expect(config.DATABASE_POOL_MAX).toBe(10);
+    expect(config.DATABASE_CONNECTION_TIMEOUT_MS).toBe(5000);
+    expect(config.DATABASE_RUN_MIGRATIONS).toBe(true);
+    expect(config.DATABASE_MIGRATIONS_DIR).toBeUndefined();
+  });
+
+  it('parses database pool and migration settings accurately', () => {
+    const config = validateEnv({
+      ...baseValidEnv,
+      DATABASE_POOL_MAX: '25',
+      DATABASE_CONNECTION_TIMEOUT_MS: '8000',
+      DATABASE_RUN_MIGRATIONS: 'false',
+      DATABASE_MIGRATIONS_DIR: '/app/db/migrations',
+    });
+
+    expect(config.DATABASE_POOL_MAX).toBe(25);
+    expect(config.DATABASE_CONNECTION_TIMEOUT_MS).toBe(8000);
+    expect(config.DATABASE_RUN_MIGRATIONS).toBe(false);
+    expect(config.DATABASE_MIGRATIONS_DIR).toBe('/app/db/migrations');
+  });
+
+  it('rejects invalid DATABASE_RUN_MIGRATIONS value', () => {
+    expect(() =>
+      validateEnv({
+        ...baseValidEnv,
+        DATABASE_RUN_MIGRATIONS: 'maybe',
+      }),
+    ).toThrow(/DATABASE_RUN_MIGRATIONS/);
   });
 
   it('normalizes slashes around API_PREFIX and coerces numeric env vars', () => {

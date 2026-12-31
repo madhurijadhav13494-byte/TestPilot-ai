@@ -39,6 +39,8 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
       CORS_ORIGIN: ${CORS_ORIGIN:-http://127.0.0.1$25173}
       DATABASE_URL: postgresql://${POSTGRES_USER:-teatpilot}:${POSTGRES_PASSWORD:-teatpilot}@postgres:5432/${POSTGRES_DB:-teatpilot}
+      DATABASE_RUN_MIGRATIONS: 'true'
+      DATABASE_MIGRATIONS_DIR: /app/db/migrations
       REDIS_URL: redis://redis:6379
       SESSION_SECRET: ${SESSION_SECRET:-local-dev-session-secret-change-in-production-0001}
       WORKER_TIMEOUT_MS: ${WORKER_TIMEOUT_MS:-300000}

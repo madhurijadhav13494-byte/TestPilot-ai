@@ -25,6 +25,29 @@ function createStorageMock(): Storage {
   };
 }
 
+const healthyPayload = {
+  status: 'ok',
+  service: 'api',
+  env: 'development',
+  timestamp: '2026-12-31T10:00:00.000Z',
+  database: {
+    status: 'ok',
+    latencyMs: 4,
+    database: 'teatpilot',
+    serverVersion: '16.6',
+    migrations: {
+      table: 'schema_migrations',
+      tableExists: true,
+      directory: '/app/db/migrations',
+      appliedCount: 2,
+      pendingCount: 0,
+      applied: ['0001_users.sql', '0002_organizations.sql'],
+      pending: [],
+      latest: '0002_organizations.sql',
+    },
+  },
+};
+
 describe('App', () => {
   beforeEach(() => {
     Object.defineProperty(window, 'localStorage', {
@@ -36,9 +59,9 @@ describe('App', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders the TesyPilot AI shell heading and description', async () => {
+  it('renders shell and live API, PostgreSQL database, and migration status', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
-      new Response(JSON.stringify({ status: 'ok', service: 'api' }), { status: 200 }),
+      new Response(JSON.stringify(healthyPayload), { status: 200 }),
     );
 
     render(<App />);
@@ -51,24 +74,93 @@ describe('App', () => {
 
     await waitFor(() => {
       expect(screen.getByTestId('api-status')).toHaveTextContent('API Connected');
+      expect(screen.getByTestId('database-status')).toHaveTextContent('Connected');
+      expect(screen.getByTestId('database-name')).toHaveTextContent('teatpilot');
+      expect(screen.getByTestId('database-version')).toHaveTextContent('16.6');
+      expect(screen.getByTestId('database-latency')).toHaveTextContent('4 ms');
+      expect(screen.getByTestId('migrations-status')).toHaveTextContent('Up to date');
+      expect(screen.getByTestId('migrations-table')).toHaveTextContent('schema_migrations');
+      expect(screen.getByTestId('migrations-applied-count')).toHaveTextContent('2');
+      expect(screen.getByTestId('migrations-pending-count')).toHaveTextContent('0');
+      expect(screen.getByTestId('migrations-latest')).toHaveTextContent('0002_organizations.sql');
     });
   });
 
-  it('handles API unavailable state gracefully', async () => {
+  it('displays degraded PostgreSQL error details from 503 response', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          status: 'error',
+          service: 'api',
+          env: 'development',
+          timestamp: '2026-12-31T10:00:00.000Z',
+          database: {
+            status: 'error',
+            latencyMs: 15,
+            error: 'connect ECONNREFUSED postgres:5432',
+          },
+        }),
+        { status: 503 },
+      ),
+    );
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByTestId('api-status')).toHaveTextContent('API Unavailable');
+      expect(screen.getByTestId('database-status')).toHaveTextContent('Unavailable');
+      expect(screen.getByTestId('migrations-status')).toHaveTextContent('Unavailable');
+      expect(screen.getByTestId('database-error')).toHaveTextContent('ECONNREFUSED');
+    });
+  });
+
+  it('handles API unavailable state gracefully on network error', async () => {
     vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new Error('Network error'));
 
     render(<App />);
     await waitFor(() => {
       expect(screen.getByTestId('api-status')).toHaveTextContent('API Unavailable');
+      expect(screen.getByTestId('database-status')).toHaveTextContent('Unavailable');
     });
   });
 
-  it('toggles between light and dark themes and persists preference', () => {
+  it('refreshes status when clicking Refresh Status', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(JSON.stringify(healthyPayload), { status: 200 }))
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ...healthyPayload,
+            database: {
+              ...healthyPayload.database,
+              latencyMs: 9,
+            },
+          }),
+          { status: 200 },
+        ),
+      );
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByTestId('database-latency')).toHaveTextContent('4 ms');
+    });
+
+    fireEvent.click(screen.getByTestId('refresh-status'));
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('database-latency')).toHaveTextContent('9 ms');
+    });
+  });
+
+  it('toggles between light and dark themes and persists preference', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(JSON.stringify({ status: 'ok', service: 'api' }), { status: 200 }),
+      new Response(JSON.stringify(healthyPayload), { status: 200 }),
     );
 
     render(<App />);
+    await waitFor(() => {
+      expect(screen.getByTestId('api-status')).toHaveTextContent('API Connected');
+    });
     const toggle = screen.getByTestId('theme-toggle');
     const shell = screen.getByTestId('app-shell');
 
@@ -91,15 +183,18 @@ describe('App', () => {
     expect(window.localStorage.getItem('tesypilot-theme')).toBe('light');
   });
 
-  it('restores saved dark theme from localStorage on initial render', () => {
+  it('restores saved dark theme from localStorage on initial render', async () => {
     window.localStorage.setItem('tesypilot-theme', 'dark');
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(JSON.stringify({ status: 'ok', service: 'api' }), { status: 200 }),
+      new Response(JSON.stringify(healthyPayload), { status: 200 }),
     );
 
     render(<App />);
     expect(screen.getByTestId('app-shell')).toHaveAttribute('data-theme', 'dark');
     expect(document.documentElement).toHaveAttribute('data-theme', 'dark');
     expect(screen.getByTestId('theme-toggle')).toHaveAttribute('aria-pressed', 'true');
+    await waitFor(() => {
+      expect(screen.getByTestId('api-status')).toHaveTextContent('API Connected');
+    });
   });
 });

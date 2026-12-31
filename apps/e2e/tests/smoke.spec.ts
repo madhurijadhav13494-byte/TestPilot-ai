@@ -14,6 +14,13 @@ test.describe('TesyPilot AI platform smoke', () => {
     await expect(
       shell.getByText('Autonomous AI-powered software testing and quality engineering platform.'),
     ).toBeVisible();
+
+    const statusSection = page.getByTestId('system-status');
+    await expect(statusSection).toBeVisible();
+    await expect(page.getByTestId('api-status')).toHaveText('API Connected');
+    await expect(page.getByTestId('database-status')).toHaveText('Connected');
+    await expect(page.getByTestId('migrations-table')).toHaveText('schema_migrations');
+    await expect(page.getByTestId('migrations-status')).toHaveText('Up to date');
   });
 
   test('toggles light and dark theme and persists across reloads', async ({ page }) => {
@@ -53,8 +60,32 @@ test.describe('TesyPilot AI platform smoke', () => {
     expect(apiHealth).toMatchObject({
       status: 'ok',
       service: 'api',
+      database: {
+        status: 'ok',
+        migrations: {
+          table: 'schema_migrations',
+          tableExists: true,
+          pendingCount: 0,
+        },
+      },
     });
     expect(typeof apiHealth.env).toBe('string');
     expect(typeof apiHealth.timestamp).toBe('string');
+
+    const dbHealthUrl = apiBaseUrl
+      ? `${apiBaseUrl}/api/v1/health/database`
+      : '/api/v1/health/database';
+    const dbHealthResponse = await request.get(dbHealthUrl);
+    expect(dbHealthResponse.ok()).toBe(true);
+    const dbHealth = await dbHealthResponse.json();
+    expect(dbHealth).toMatchObject({
+      status: 'ok',
+      migrations: {
+        table: 'schema_migrations',
+        tableExists: true,
+        pendingCount: 0,
+      },
+    });
+    expect(typeof dbHealth.latencyMs).toBe('number');
   });
 });

@@ -5,6 +5,18 @@ const optionalNonEmptyString = z.preprocess(
   z.string().min(1).optional(),
 );
 
+const booleanString = (defaultValue: boolean) =>
+  z.preprocess((value) => {
+    if (typeof value === 'boolean') return value;
+    if (typeof value === 'string') {
+      const normalized = value.trim().toLowerCase();
+      if (normalized === '') return undefined;
+      if (normalized === 'true' || normalized === '1') return true;
+      if (normalized === 'false' || normalized === '0') return false;
+    }
+    return value;
+  }, z.boolean().default(defaultValue));
+
 const urlWithProtocols = (protocols: string[], label: string) =>
   z
     .string()
@@ -33,6 +45,10 @@ export const envSchema = z.object({
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   CORS_ORIGIN: z.string().trim().min(1).default('http://localhost:5173'),
   DATABASE_URL: urlWithProtocols(['postgres:', 'postgresql:'], 'DATABASE_URL'),
+  DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
+  DATABASE_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(500).max(60000).default(5000),
+  DATABASE_RUN_MIGRATIONS: booleanString(true),
+  DATABASE_MIGRATIONS_DIR: optionalNonEmptyString,
   REDIS_URL: urlWithProtocols(['redis:', 'rediss:'], 'REDIS_URL'),
   SESSION_SECRET: z.string().min(32, 'SESSION_SECRET must be at least 32 characters long'),
   GITHUB_CLIENT_ID: optionalNonEmptyString,

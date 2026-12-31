@@ -1,16 +1,85 @@
+import { HttpStatus } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import type { Response } from 'express';
 import { AppController } from './app.controller';
 import { EnvConfig } from './common/config';
+import { DatabaseHealthStatus, DatabaseService } from './common/database';
+
+function createMockResponse() {
+  const res = {
+    statusCode: 200,
+    status: vi.fn((code: number) => {
+      res.statusCode = code;
+      return res;
+    }),
+  };
+  return res as unknown as Response & { statusCode: number; status: ReturnType<typeof vi.fn> };
+}
 
 describe('AppController', () => {
-  it('returns healthy status payload with environment', () => {
-    const configService = new ConfigService<EnvConfig, true>({ NODE_ENV: 'test' } as EnvConfig);
-    const controller = new AppController(configService);
+  const healthyDatabase: DatabaseHealthStatus = {
+    status: 'ok',
+    latencyMs: 3,
+    database: 'teatpilot',
+    serverVersion: '16.6',
+    migrations: {
+      table: 'schema_migrations',
+      tableExists: true,
+      directory: '/app/db/migrations',
+      appliedCount: 2,
+      pendingCount: 0,
+      applied: ['0001_users.sql', '0002_organizations.sql'],
+      pending: [],
+      latest: '0002_organizations.sql',
+    },
+  };
 
-    const result = controller.getHealth();
+  it('returns healthy status payload with environment and database migrations', async () => {
+    const configService = new ConfigService<EnvConfig, true>({ NODE_ENV: 'test' } as EnvConfig);
+    const databaseService = {
+      checkHealth: vi.fn(async () => healthyDatabase),
+    } as unknown as DatabaseService;
+    const controller = new AppController(configService, databaseService);
+    const res = createMockResponse();
+
+    const result = await controller.getHealth(res);
+    expect(res.status).toHaveBeenCalledWith(HttpStatus.OK);
     expect(result.status).toBe('ok');
     expect(result.service).toBe('api');
     expect(result.env).toBe('test');
     expect(typeof result.timestamp).toBe('string');
+    expect(result.database).toEqual(healthyDatabase);
+  });
+
+  it('returns 503 when PostgreSQL is unavailable', async () => {
+    const configService = new ConfigService<EnvConfig, true>({ NODE_ENV: 'test' } as EnvConfig);
+    const failedDatabase: DatabaseHealthStatus = {
+      status: 'error',
+      latencyMs: 12,
+      error: 'connect ECONNREFUSED postgres:5432',
+    };
+    const databaseService = {
+      checkHealth: vi.fn(async () => failedDatabase),
+    } as unknown as DatabaseService;
+    const controller = new AppController(configService, databaseService);
+    const res = createMockResponse();
+
+    const result = await controller.getHealth(res);
+    expect(res.status).toHaveBeenCalledWith(HttpStatus.SERVICE_UNAVAILABLE);
+    expect(result.status).toBe('error');
+    expect(result.database).toEqual(failedDatabase);
+  });
+
+  it('returns dedicated database health status for /health/database', async () => {
+    const configService = new ConfigService<EnvConfig, true>({ NODE_ENV: 'test' } as EnvConfig);
+    const databaseService = {
+      checkHealth: vi.fn(async () => healthyDatabase),
+    } as unknown as DatabaseService;
+    const controller = new AppController(configService, databaseService);
+    const res = createMockResponse();
+
+    const result = await controller.getDatabaseHealth(res);
+    expect(res.status).toHaveBeenCalledWith(HttpStatus.OK);
+    expect(result).toEqual(healthyDatabase);
   });
 });
