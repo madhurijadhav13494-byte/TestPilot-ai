@@ -1,0 +1,10 @@
+{
+  "name": "@teatpilot/worker-base",
+  "private": true,
+  "version": "0.1.0",
+  "main": "src/worker.js",
+  "scripts": {
+    "start": "node src/worker.js",
+    "test": "node --test test/worker.test.js"
+  }
+}

@@ -1,0 +1,109 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { validateEnv } from './env.schema';
+
+const baseValidEnv = {
+  DATABASE_URL: 'postgresql://teatpilot:teatpilot@localhost:5432/teatpilot',
+  REDIS_URL: 'redis://localhost:6379',
+  SESSION_SECRET: 'a-very-secure-session-secret-with-at-least-32-chars',
+};
+
+describe('validateEnv', () => {
+  it('parses valid config and applies defaults', () => {
+    const config = validateEnv(baseValidEnv);
+
+    expect(config.NODE_ENV).toBe('development');
+    expect(config.PORT).toBe(3000);
+    expect(config.API_PREFIX).toBe('api/v1');
+    expect(config.LOG_LEVEL).toBe('info');
+    expect(config.CORS_ORIGIN).toBe('http://localhost:5173');
+    expect(config.WORKER_TIMEOUT_MS).toBe(300000);
+    expect(config.WORKER_MEMORY_MB).toBe(512);
+    expect(config.ARTIFACTS_DIR).toBe('./artifacts');
+  });
+
+  it('normalizes slashes around API_PREFIX and coerces numeric env vars', () => {
+    const config = validateEnv({
+      ...baseValidEnv,
+      NODE_ENV: 'production',
+      PORT: '8080',
+      API_PREFIX: '/api/v2/',
+      WORKER_TIMEOUT_MS: '60000',
+      WORKER_MEMORY_MB: '1024',
+      LLM_PROVIDER: 'openai',
+      LLM_API_KEY: 'sk-test-key',
+    });
+
+    expect(config.NODE_ENV).toBe('production');
+    expect(config.PORT).toBe(8080);
+    expect(config.API_PREFIX).toBe('api/v2');
+    expect(config.WORKER_TIMEOUT_MS).toBe(60000);
+    expect(config.WORKER_MEMORY_MB).toBe(1024);
+    expect(config.LLM_PROVIDER).toBe('openai');
+    expect(config.LLM_API_KEY).toBe('sk-test-key');
+  });
+
+  it('rejects missing required variables', () => {
+    expect(() => validateEnv({})).toThrow(/Invalid environment configuration/);
+  });
+
+  it('rejects invalid DATABASE_URL protocol', () => {
+    expect(() =>
+      validateEnv({
+        ...baseValidEnv,
+        DATABASE_URL: 'mysql://localhost:3306/db',
+      }),
+    ).toThrow(/DATABASE_URL/);
+  });
+
+  it('rejects invalid REDIS_URL protocol', () => {
+    expect(() =>
+      validateEnv({
+        ...baseValidEnv,
+        REDIS_URL: 'http://localhost:6379',
+      }),
+    ).toThrow(/REDIS_URL/);
+  });
+
+  it('rejects short SESSION_SECRET', () => {
+    expect(() =>
+      validateEnv({
+        ...baseValidEnv,
+        SESSION_SECRET: 'too-short',
+      }),
+    ).toThrow(/SESSION_SECRET/);
+  });
+
+  it('validates empty optional values as undefined', () => {
+    const config = validateEnv({
+      ...baseValidEnv,
+      GITHUB_CLIENT_ID: '',
+      LLM_PROVIDER: '',
+      LLM_API_KEY: '   ',
+    });
+
+    expect(config.GITHUB_CLIENT_ID).toBeUndefined();
+    expect(config.LLM_PROVIDER).toBeUndefined();
+    expect(config.LLM_API_KEY).toBeUndefined();
+  });
+
+  it('validates the co-located .env.example template', () => {
+    const examplePath = join(__dirname, '.env.example');
+    const content = readFileSync(examplePath, 'utf8');
+    const parsed: Record<string, string> = {};
+
+    for (const line of content.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eqIndex = trimmed.indexOf('=');
+      if (eqIndex === -1) continue;
+      const key = trimmed.slice(0, eqIndex).trim();
+      const value = trimmed.slice(eqIndex + 1).trim();
+      parsed[key] = value;
+    }
+
+    const config = validateEnv(parsed);
+    expect(config.PORT).toBe(3000);
+    expect(config.API_PREFIX).toBe('api/v1');
+  });
+});

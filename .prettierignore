@@ -1,0 +1,13 @@
+node_modules
+dist
+build
+coverage
+package-lock.json
+.aidlc
+.aidlc-worktrees
+.aurelia
+.gemini
+aidlc-docs
+playwright-report
+test-results
+*.md
