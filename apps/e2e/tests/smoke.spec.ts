@@ -176,6 +176,11 @@ test.describe('TesyPilot AI platform smoke', () => {
     await expect(page.getByTestId('subscription-plan')).toContainText('startup');
     await expect(page.getByTestId('subscription-plan')).toContainText('past_due');
 
+    await expect(page.getByTestId('org-github-settings-card')).toBeVisible();
+    await page.getByTestId('github-pr-comments-toggle').check();
+    await page.getByTestId('github-settings-save').click();
+    await expect(page.getByTestId('org-pr-comments-status')).toContainText('Enabled');
+
     // Navigate to Repositories from sidebar, link GitHub installation, connect repo, and inspect events
     await page.getByTestId('sidebar-link-repositories').click();
     await expect(page).toHaveURL(/\/repositories$/);
@@ -201,6 +206,12 @@ test.describe('TesyPilot AI platform smoke', () => {
     await expect(page.getByTestId('events-sync-notice')).toBeVisible();
     await expect(page.getByTestId('repo-events-empty')).toBeVisible();
 
+    await expect(page.getByTestId('pr-checks-card')).toBeVisible();
+    await expect(page.getByTestId('pr-comments-mode-badge')).toContainText('enabled');
+    await page.getByTestId('publish-pr-check-button').click();
+    await expect(page.getByTestId('pr-check-notice')).toBeVisible();
+    await expect(page.getByTestId('pr-checks-list')).toContainText('PR #42');
+
     // Navigate to Code Analysis and Knowledge Graph Search from sidebar
     await page.getByTestId('sidebar-link-analysis').click();
     await expect(page).toHaveURL(/\/analysis$/);
@@ -208,6 +219,11 @@ test.describe('TesyPilot AI platform smoke', () => {
     await expect(page.getByTestId('run-analysis-button')).toBeVisible();
     await page.getByTestId('run-analysis-button').click();
     await expect(page.getByTestId('analysis-results-grid')).toBeVisible();
+
+    await expect(page.getByTestId('impact-analysis-card')).toBeVisible();
+    await page.getByTestId('impact-files-input').fill('src/app.controller.ts');
+    await page.getByTestId('run-impact-analysis-button').click();
+    await expect(page.getByTestId('impact-analysis-results')).toBeVisible();
 
     await page.getByTestId('open-knowledge-graph-button').click();
     await expect(page).toHaveURL(/\/analysis\/graph$/);

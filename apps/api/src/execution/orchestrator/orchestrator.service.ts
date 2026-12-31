@@ -94,13 +94,23 @@ function toJobSummary(row: WorkerJobRow): WorkerJobSummary {
   };
 }
 
+export type WorkerJobCompletionHook = (job: WorkerJobSummary) => Promise<void>;
+
 @Injectable()
 export class WorkerOrchestratorService {
+  private readonly completionHooks: WorkerJobCompletionHook[] = [];
+
   constructor(
     private readonly database: DatabaseService,
     private readonly config: ConfigService<EnvConfig, true>,
     private readonly organizationsService: OrganizationsService,
   ) {}
+
+  registerCompletionHook(hook: WorkerJobCompletionHook): void {
+    if (!this.completionHooks.includes(hook)) {
+      this.completionHooks.push(hook);
+    }
+  }
 
   async enqueueJob(
     actorUserId: string,
@@ -304,7 +314,11 @@ export class WorkerOrchestratorService {
     if (!row) {
       throw new NotFoundException('Running worker job not found for this worker');
     }
-    return toJobSummary(row);
+    const summary = toJobSummary(row);
+    for (const hook of this.completionHooks) {
+      await hook(summary);
+    }
+    return summary;
   }
 
   async getQueueStats(rawOrgId?: string): Promise<WorkerQueueStats> {

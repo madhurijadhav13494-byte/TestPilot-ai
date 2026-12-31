@@ -215,6 +215,10 @@ echo "${db_body}" | grep -q '0004_repo_sync_analysis_generation.sql' || {
   echo "FAIL: repo sync, analysis, knowledge graph, and generation migration not applied: ${db_body}" >&2
   exit 1
 }
+echo "${db_body}" | grep -q '0005_pr_checks_and_impact_analysis.sql' || {
+  echo "FAIL: pr checks and impact analysis migration not applied: ${db_body}" >&2
+  exit 1
+}
 
 echo "Checking web health at ${WEB_URL}/health..."
 web_health="$(curl -fsS --max-time 10 "${WEB_URL%/}/health")"
@@ -717,6 +721,126 @@ foreign_gen_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w 
 if [[ "${foreign_gen_code}" != "404" ]]; then
   rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
   echo "FAIL: expected 404 for outsider test generations access, got ${foreign_gen_code}" >&2
+  exit 1
+fi
+
+# TEA-12: Impact analysis API (T046) against real analyzed repository data + cross-org isolation
+impact_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"changedFiles":["src/smoke.controller.ts"],"baseRef":"main","headRef":"develop","prNumber":42}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/impact-analysis")"
+impact_code="$(echo "${impact_resp}" | tail -n 1)"
+impact_body="$(echo "${impact_resp}" | sed '$d')"
+if [[ "${impact_code}" != "201" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 201 from impact analysis, got ${impact_code}: ${impact_body}" >&2
+  exit 1
+fi
+echo "${impact_body}" | grep -q '/smoke' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: impact analysis missing impacted endpoint /smoke: ${impact_body}" >&2
+  exit 1
+}
+echo "${impact_body}" | grep -q '"recommendedScope":"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: impact analysis missing recommendedScope: ${impact_body}" >&2
+  exit 1
+}
+
+impact_list_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/impact-analysis")"
+echo "${impact_list_body}" | grep -q 'src/smoke.controller.ts' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: impact analysis list missing src/smoke.controller.ts: ${impact_list_body}" >&2
+  exit 1
+}
+
+foreign_impact_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/impact-analysis")"
+if [[ "${foreign_impact_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider impact analysis access, got ${foreign_impact_code}" >&2
+  exit 1
+fi
+
+# TEA-12: Org GitHub settings & PR status/check updates with optional PR comments (Story 2.4)
+gh_settings_default="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/github/settings")"
+echo "${gh_settings_default}" | grep -q '"prCommentsEnabled":false' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: default org GitHub settings should have prCommentsEnabled:false: ${gh_settings_default}" >&2
+  exit 1
+}
+
+pr_check_off_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"prNumber":42,"headSha":"abc1234def5678","branch":"develop","executionStatus":"completed","testsPassed":14,"testsFailed":0,"testsSkipped":1,"durationMs":1500}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/pr-checks")"
+pr_check_off_code="$(echo "${pr_check_off_resp}" | tail -n 1)"
+pr_check_off_body="$(echo "${pr_check_off_resp}" | sed '$d')"
+if [[ "${pr_check_off_code}" != "201" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 201 from PR check publish, got ${pr_check_off_code}: ${pr_check_off_body}" >&2
+  exit 1
+fi
+echo "${pr_check_off_body}" | grep -q '"conclusion":"success"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: PR check missing success conclusion: ${pr_check_off_body}" >&2
+  exit 1
+}
+echo "${pr_check_off_body}" | grep -q '"commentDeliveryState":"disabled"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: PR check should disable comment when org setting is false: ${pr_check_off_body}" >&2
+  exit 1
+}
+
+# Non-admin (qa_engineer) cannot update org GitHub settings
+non_admin_gh_settings_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_2}" -o /dev/null -w '%{http_code}' \
+  -X PATCH -H 'Content-Type: application/json' \
+  -d '{"prCommentsEnabled":true}' \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/github/settings")"
+if [[ "${non_admin_gh_settings_code}" != "403" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 403 for non-admin org GitHub settings update, got ${non_admin_gh_settings_code}" >&2
+  exit 1
+fi
+
+# Admin enables PR comments
+gh_settings_on="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  -X PATCH -H 'Content-Type: application/json' \
+  -d '{"prCommentsEnabled":true,"checkName":"TesyPilot Smoke Gate"}' \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/github/settings")"
+echo "${gh_settings_on}" | grep -q '"prCommentsEnabled":true' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: failed enabling PR comments: ${gh_settings_on}" >&2
+  exit 1
+}
+
+pr_check_on_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"prNumber":43,"headSha":"def5678abc1234","branch":"develop","executionStatus":"failed","testsPassed":10,"testsFailed":2,"testsSkipped":0,"durationMs":2100,"coveragePercent":81.5}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/pr-checks")"
+echo "${pr_check_on_body}" | grep -q '"conclusion":"failure"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: failing PR check missing failure conclusion: ${pr_check_on_body}" >&2
+  exit 1
+}
+echo "${pr_check_on_body}" | grep -q '"commentEnabled":true' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: PR check missing commentEnabled:true: ${pr_check_on_body}" >&2
+  exit 1
+}
+echo "${pr_check_on_body}" | grep -q 'TesyPilot Smoke Gate' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: PR check missing custom check name: ${pr_check_on_body}" >&2
+  exit 1
+}
+
+foreign_pr_checks_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/pr-checks")"
+if [[ "${foreign_pr_checks_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider PR checks access, got ${foreign_pr_checks_code}" >&2
   exit 1
 fi
 

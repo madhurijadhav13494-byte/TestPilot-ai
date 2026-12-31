@@ -36,3 +36,11 @@ export const graphSearchQuerySchema = z.object({
   analysisId: z.string().uuid('analysisId must be a valid UUID').optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
+
+export const impactAnalysisSchema = z.object({
+  changedFiles: z.array(z.string().trim().min(1).max(512)).max(500).optional(),
+  baseRef: z.string().trim().min(1).max(255).optional(),
+  headRef: z.string().trim().min(1).max(255).optional(),
+  prNumber: z.coerce.number().int().min(1).optional(),
+  analysisId: z.string().uuid('analysisId must be a valid UUID').optional(),
+});

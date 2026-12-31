@@ -199,3 +199,103 @@ export async function searchKnowledgeGraph(
   }
   return (await res.json()) as GraphSearchResponse;
 }
+
+export interface ImpactAnalysisResponse {
+  id: string;
+  impactAnalysisId: string;
+  organizationId: string;
+  repositoryId: string;
+  analysisId: string | null;
+  baseRef: string | null;
+  headRef: string | null;
+  prNumber: number | null;
+  changedFiles: string[];
+  impactedFiles: Array<{
+    path: string;
+    reason: 'direct_change' | 'dependent_module';
+    depth: number;
+    triggeredBy: string[];
+  }>;
+  impactedSymbols: Array<{
+    name: string;
+    nodeType: 'function' | 'class';
+    filePath: string;
+    reason: string;
+  }>;
+  impactedEndpoints: Array<{
+    method: string;
+    path: string;
+    handler: string | null;
+    framework: string;
+    filePath: string;
+    reason: string;
+  }>;
+  impactedModels: Array<{
+    name: string;
+    kind: string;
+    filePath: string;
+    reason: string;
+  }>;
+  impactedTests: Array<{
+    target: string;
+    category: string;
+    sourceFile: string;
+    reason: string;
+  }>;
+  riskScore: number;
+  riskLevel: 'low' | 'medium' | 'high' | 'critical';
+  recommendedScope: 'targeted' | 'expanded' | 'full_suite';
+  summary: {
+    changedFilesCount: number;
+    impactedFilesCount: number;
+    directChangesCount: number;
+    transitiveDependentsCount: number;
+    impactedSymbolsCount: number;
+    impactedEndpointsCount: number;
+    impactedModelsCount: number;
+    impactedTestsCount: number;
+  };
+  createdAt: string;
+}
+
+export async function runImpactAnalysis(
+  repositoryId: string,
+  input: {
+    changedFiles?: string[];
+    baseRef?: string;
+    headRef?: string;
+    prNumber?: number;
+  } = {},
+): Promise<ImpactAnalysisResponse> {
+  const res = await fetch(
+    `/api/v1/repositories/${encodeURIComponent(repositoryId)}/impact-analysis`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(input),
+    },
+  );
+  if (!res.ok) {
+    throw await parseError(res, 'Unable to run impact analysis.');
+  }
+  return (await res.json()) as ImpactAnalysisResponse;
+}
+
+export async function listImpactAnalyses(
+  repositoryId: string,
+  signal?: AbortSignal,
+): Promise<ImpactAnalysisResponse[]> {
+  const res = await fetch(
+    `/api/v1/repositories/${encodeURIComponent(repositoryId)}/impact-analysis`,
+    {
+      credentials: 'include',
+      signal,
+    },
+  );
+  if (!res.ok) {
+    throw await parseError(res, 'Unable to load impact analyses.');
+  }
+  const data = (await res.json()) as { impactAnalyses: ImpactAnalysisResponse[] };
+  return Array.isArray(data.impactAnalyses) ? data.impactAnalyses : [];
+}

@@ -1,3 +1,4 @@
+export * from './checks';
 export { GithubInstallationsService } from './github-installations.service';
 export { GithubIntegrationController } from './github-integration.controller';
 export { GithubIntegrationModule } from './github-integration.module';

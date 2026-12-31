@@ -5,11 +5,12 @@ import { OrganizationsModule } from '../organizations';
 import { AnalysisController } from './analysis.controller';
 import { AnalysisService } from './analysis.service';
 import { KnowledgeGraphService } from './graph';
+import { ImpactAnalysisService } from './impact';
 
 @Module({
   imports: [AuthModule, OrganizationsModule, WorkerOrchestratorModule],
   controllers: [AnalysisController],
-  providers: [AnalysisService, KnowledgeGraphService],
-  exports: [AnalysisService, KnowledgeGraphService],
+  providers: [AnalysisService, KnowledgeGraphService, ImpactAnalysisService],
+  exports: [AnalysisService, KnowledgeGraphService, ImpactAnalysisService],
 })
 export class AnalysisModule {}

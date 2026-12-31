@@ -5,5 +5,6 @@ export * from './analysis.types';
 export * from './complexity';
 export * from './detect';
 export * from './graph';
+export * from './impact';
 export * from './parsers';
 export * from './symbols';

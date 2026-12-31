@@ -14,6 +14,7 @@ import { type AuthenticatedRequest, SessionAuthGuard } from '../auth';
 import { AnalysisService } from './analysis.service';
 import type { GraphSearchResponse, RepositoryAnalysisResponse } from './analysis.types';
 import { KnowledgeGraphService } from './graph';
+import { ImpactAnalysisService, type ImpactAnalysisResponse } from './impact';
 
 @Controller('repositories/:repositoryId')
 @UseGuards(SessionAuthGuard)
@@ -21,6 +22,7 @@ export class AnalysisController {
   constructor(
     private readonly analysisService: AnalysisService,
     private readonly knowledgeGraphService: KnowledgeGraphService,
+    private readonly impactAnalysisService: ImpactAnalysisService,
   ) {}
 
   @Post('analysis')
@@ -57,5 +59,27 @@ export class AnalysisController {
     @Req() req: AuthenticatedRequest,
   ): Promise<GraphSearchResponse> {
     return this.knowledgeGraphService.searchGraph(req.authSession!.user.id, repositoryId, query);
+  }
+
+  @Post('impact-analysis')
+  @HttpCode(HttpStatus.CREATED)
+  runImpactAnalysis(
+    @Param('repositoryId') repositoryId: string,
+    @Body() body: unknown,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<ImpactAnalysisResponse> {
+    return this.impactAnalysisService.runImpactAnalysis(
+      req.authSession!.user.id,
+      repositoryId,
+      body,
+    );
+  }
+
+  @Get('impact-analysis')
+  listImpactAnalyses(
+    @Param('repositoryId') repositoryId: string,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<{ repositoryId: string; impactAnalyses: ImpactAnalysisResponse[] }> {
+    return this.impactAnalysisService.listImpactAnalyses(req.authSession!.user.id, repositoryId);
   }
 }

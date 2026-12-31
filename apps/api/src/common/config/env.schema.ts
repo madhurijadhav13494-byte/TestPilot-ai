@@ -57,6 +57,11 @@ export const envSchema = z.object({
   GITHUB_APP_ID: optionalNonEmptyString,
   GITHUB_APP_SLUG: optionalNonEmptyString,
   GITHUB_WEBHOOK_SECRET: optionalNonEmptyString,
+  GITHUB_TOKEN: optionalNonEmptyString,
+  GITHUB_API_URL: z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    urlWithProtocols(['http:', 'https:'], 'GITHUB_API_URL').default('https://api.github.com'),
+  ),
   LLM_PROVIDER: z.preprocess(
     (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
     z.enum(['openai', 'anthropic', 'google', 'custom']).optional(),

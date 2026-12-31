@@ -417,3 +417,89 @@ export async function compareRepositoryRefs(
   }
   return (await res.json()) as RepositoryComparisonResponse;
 }
+
+export interface PrCheckRunResponse {
+  id: string;
+  checkRunId: string;
+  organizationId: string;
+  repositoryId: string;
+  repositoryFullName: string | null;
+  prNumber: number;
+  headSha: string;
+  branch: string | null;
+  checkName: string;
+  executionStatus: string;
+  conclusion: string;
+  commitStatusState: string;
+  testsPassed: number;
+  testsFailed: number;
+  testsSkipped: number;
+  testsTotal: number;
+  durationMs: number;
+  coveragePercent: number | null;
+  summary: string;
+  statusDeliveryMode: string;
+  statusDeliveryState: string;
+  commentEnabled: boolean;
+  commentPosted: boolean;
+  commentBody: string | null;
+  commentDeliveryState: string;
+  deliveryNote: string;
+  completedAt: string;
+  createdAt: string;
+}
+
+export interface PrCheckRunsListResponse {
+  repositoryId: string;
+  fullName: string;
+  prCommentsEnabled: boolean;
+  prStatusChecksEnabled: boolean;
+  checkRuns: PrCheckRunResponse[];
+}
+
+export async function listPrChecks(
+  repositoryId: string,
+  signal?: AbortSignal,
+): Promise<PrCheckRunsListResponse> {
+  const res = await fetch(
+    `/api/v1/repositories/${encodeURIComponent(repositoryId)}/pr-checks`,
+    {
+      credentials: 'include',
+      signal,
+    },
+  );
+  if (!res.ok) {
+    throw await parseError(res, 'Unable to load PR check runs.');
+  }
+  return (await res.json()) as PrCheckRunsListResponse;
+}
+
+export async function publishPrCheck(
+  repositoryId: string,
+  input: {
+    prNumber: number;
+    headSha: string;
+    branch?: string;
+    executionStatus?: 'completed' | 'failed' | 'timeout' | 'cancelled';
+    testsPassed: number;
+    testsFailed: number;
+    testsSkipped: number;
+    durationMs?: number;
+    coveragePercent?: number;
+    summary?: string;
+  },
+): Promise<PrCheckRunResponse> {
+  const res = await fetch(
+    `/api/v1/repositories/${encodeURIComponent(repositoryId)}/pr-checks`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(input),
+    },
+  );
+  if (!res.ok) {
+    throw await parseError(res, 'Unable to publish PR check update.');
+  }
+  return (await res.json()) as PrCheckRunResponse;
+}

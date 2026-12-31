@@ -3,8 +3,11 @@ import type { AuthUser } from '../auth';
 import { listOrganizations, type OrganizationSummary } from '../orgs/orgsApi';
 import { listRepositories, type RepositorySummary } from '../repos/reposApi';
 import {
+  listImpactAnalyses,
   listRepositoryAnalyses,
+  runImpactAnalysis,
   runRepositoryAnalysis,
+  type ImpactAnalysisResponse,
   type RepositoryAnalysisResponse,
 } from './analysisApi';
 
@@ -31,6 +34,9 @@ export function AnalysisPage({
   const [selectedRepoId, setSelectedRepoId] = useState('');
   const [branch, setBranch] = useState('main');
   const [analyses, setAnalyses] = useState<RepositoryAnalysisResponse[]>([]);
+  const [impactAnalyses, setImpactAnalyses] = useState<ImpactAnalysisResponse[]>([]);
+  const [changedFilesInput, setChangedFilesInput] = useState('');
+  const [runningImpact, setRunningImpact] = useState(false);
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -100,9 +106,15 @@ export function AnalysisPage({
     if (!currentUser || !selectedRepoId) return;
     const controller = new AbortController();
     setLoading(true);
-    void listRepositoryAnalyses(selectedRepoId, controller.signal)
-      .then((items) => {
+    void Promise.all([
+      listRepositoryAnalyses(selectedRepoId, controller.signal),
+      listImpactAnalyses(selectedRepoId, controller.signal).catch(() => []),
+    ])
+      .then(([items, impacts]) => {
         setAnalyses(items);
+        if (Array.isArray(impacts)) {
+          setImpactAnalyses(impacts);
+        }
       })
       .catch((err: unknown) => {
         if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -132,7 +144,33 @@ export function AnalysisPage({
     }
   };
 
+  const handleRunImpactAnalysis = async () => {
+    if (!selectedRepoId) return;
+    setRunningImpact(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const changedFiles = changedFilesInput
+        .split(',')
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0);
+      const result = await runImpactAnalysis(selectedRepoId, {
+        ...(changedFiles.length > 0 ? { changedFiles } : {}),
+        headRef: branch.trim() || 'main',
+      });
+      setImpactAnalyses((prev) => [result, ...prev.filter((item) => item.id !== result.id)]);
+      setNotice(
+        `Impact analysis completed: ${result.summary.impactedFilesCount} impacted file(s), risk ${result.riskLevel} (${result.riskScore}/100), scope ${result.recommendedScope}.`,
+      );
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to run impact analysis.');
+    } finally {
+      setRunningImpact(false);
+    }
+  };
+
   const latest = analyses[0] ?? null;
+  const latestImpact = impactAnalyses[0] ?? null;
 
   return (
     <section
@@ -376,6 +414,67 @@ export function AnalysisPage({
               </article>
             </div>
           )}
+
+          <article className="status-card" data-testid="impact-analysis-card">
+            <div className="status-card-header">
+              <h3 className="feature-card-title">Changed-Code &amp; Impact Analysis</h3>
+              {latestImpact && (
+                <span
+                  className={
+                    latestImpact.riskLevel === 'critical' || latestImpact.riskLevel === 'high'
+                      ? 'status-pill status-pill--error'
+                      : latestImpact.riskLevel === 'medium'
+                        ? 'status-pill status-pill--loading'
+                        : 'status-pill status-pill--ok'
+                  }
+                  data-testid="impact-risk-badge"
+                >
+                  {latestImpact.riskLevel} ({latestImpact.riskScore}/100)
+                </span>
+              )}
+            </div>
+            <div className="invite-form-grid">
+              <input
+                type="text"
+                className="auth-input"
+                placeholder="Changed files (comma-separated, optional)"
+                aria-label="Changed files for impact analysis"
+                value={changedFilesInput}
+                data-testid="impact-files-input"
+                onChange={(event) => setChangedFilesInput(event.target.value)}
+              />
+              <button
+                type="button"
+                className="cta-button cta-button--primary"
+                disabled={runningImpact || !selectedRepoId}
+                data-testid="run-impact-analysis-button"
+                onClick={() => void handleRunImpactAnalysis()}
+              >
+                {runningImpact ? 'Analyzing impact...' : 'Run Impact Analysis'}
+              </button>
+            </div>
+            {latestImpact && (
+              <div data-testid="impact-analysis-results">
+                <p className="feature-card-body">
+                  Impacted files: <strong>{latestImpact.summary.impactedFilesCount}</strong> ·
+                  Transitive dependents:{' '}
+                  <strong>{latestImpact.summary.transitiveDependentsCount}</strong> · Endpoints:{' '}
+                  <strong>{latestImpact.summary.impactedEndpointsCount}</strong> · Recommended
+                  scope: <code>{latestImpact.recommendedScope}</code>
+                </p>
+                {latestImpact.impactedTests.length > 0 && (
+                  <ul className="org-list" data-testid="impact-tests-list">
+                    {latestImpact.impactedTests.slice(0, 10).map((item) => (
+                      <li key={`${item.category}-${item.target}`} className="org-list-row">
+                        <code>{item.target}</code>
+                        <span className="badge">{item.category}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </article>
         </>
       )}
     </section>

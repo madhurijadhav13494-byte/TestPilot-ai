@@ -88,6 +88,15 @@ export interface GithubStatusResponse {
   authorizePath: string;
 }
 
+export interface OrganizationGithubSettingsResponse {
+  organizationId: string;
+  prStatusChecksEnabled: boolean;
+  prCommentsEnabled: boolean;
+  checkName: string;
+  updatedBy: string | null;
+  updatedAt: string | null;
+}
+
 export class OrgsApiError extends Error {
   readonly status: number;
 
@@ -328,4 +337,38 @@ export async function disconnectGithubAccount(): Promise<void> {
   if (!res.ok) {
     throw await parseError(res, 'Unable to disconnect GitHub account.');
   }
+}
+
+export async function getOrgGithubSettings(
+  orgId: string,
+  signal?: AbortSignal,
+): Promise<OrganizationGithubSettingsResponse> {
+  const res = await fetch(`/api/v1/orgs/${encodeURIComponent(orgId)}/github/settings`, {
+    credentials: 'include',
+    signal,
+  });
+  if (!res.ok) {
+    throw await parseError(res, 'Unable to load GitHub PR check settings.');
+  }
+  return (await res.json()) as OrganizationGithubSettingsResponse;
+}
+
+export async function updateOrgGithubSettings(
+  orgId: string,
+  input: {
+    prStatusChecksEnabled?: boolean;
+    prCommentsEnabled?: boolean;
+    checkName?: string;
+  },
+): Promise<OrganizationGithubSettingsResponse> {
+  const res = await fetch(`/api/v1/orgs/${encodeURIComponent(orgId)}/github/settings`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    throw await parseError(res, 'Unable to update GitHub PR check settings.');
+  }
+  return (await res.json()) as OrganizationGithubSettingsResponse;
 }

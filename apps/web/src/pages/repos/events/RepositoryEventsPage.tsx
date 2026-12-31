@@ -2,10 +2,13 @@ import { useCallback, useEffect, useState } from 'react';
 import type { AuthUser } from '../../auth';
 import {
   compareRepositoryRefs,
+  listPrChecks,
   listRepositoryBranches,
   listRepositoryCommits,
   listRepositoryEvents,
+  publishPrCheck,
   syncRepository,
+  type PrCheckRunResponse,
   type RepositoryBranchSummary,
   type RepositoryCommitSummary,
   type RepositoryComparisonResponse,
@@ -45,6 +48,15 @@ export function RepositoryEventsPage({
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [eventType, setEventType] = useState('all');
   const [branchFilter, setBranchFilter] = useState('');
+  const [prChecks, setPrChecks] = useState<PrCheckRunResponse[]>([]);
+  const [prCommentsEnabled, setPrCommentsEnabled] = useState(false);
+  const [prNumberInput, setPrNumberInput] = useState('42');
+  const [prShaInput, setPrShaInput] = useState('abc1234def5678');
+  const [prPassedInput, setPrPassedInput] = useState('12');
+  const [prFailedInput, setPrFailedInput] = useState('0');
+  const [isPublishingCheck, setIsPublishingCheck] = useState(false);
+  const [prCheckNotice, setPrCheckNotice] = useState<string | null>(null);
+  const [prCheckError, setPrCheckError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -53,14 +65,19 @@ export function RepositoryEventsPage({
       setLoading(true);
       setError(null);
       try {
-        const [result, branchList, commitList] = await Promise.all([
+        const [result, branchList, commitList, checksData] = await Promise.all([
           listRepositoryEvents(repositoryId, { eventType, branch: branchFilter }, signal),
           listRepositoryBranches(repositoryId, signal).catch(() => []),
           listRepositoryCommits(repositoryId, branchFilter || undefined, signal).catch(() => []),
+          listPrChecks(repositoryId, signal).catch(() => null),
         ]);
         setData(result);
         setBranches(branchList);
         setCommits(commitList);
+        if (checksData && Array.isArray(checksData.checkRuns)) {
+          setPrChecks(checksData.checkRuns);
+          setPrCommentsEnabled(Boolean(checksData.prCommentsEnabled));
+        }
       } catch (err: unknown) {
         if (err instanceof DOMException && err.name === 'AbortError') {
           return;
@@ -105,6 +122,38 @@ export function RepositoryEventsPage({
       setCompareError(err instanceof Error ? err.message : 'Unable to compare refs.');
     } finally {
       setIsComparing(false);
+    }
+  };
+
+  const handlePublishPrCheck = async () => {
+    const prNumber = Number.parseInt(prNumberInput, 10);
+    const testsPassed = Math.max(0, Number.parseInt(prPassedInput, 10) || 0);
+    const testsFailed = Math.max(0, Number.parseInt(prFailedInput, 10) || 0);
+    if (!Number.isInteger(prNumber) || prNumber < 1 || prShaInput.trim().length < 7) {
+      setPrCheckError('Enter a valid PR number and commit SHA (at least 7 hex chars).');
+      return;
+    }
+    setIsPublishingCheck(true);
+    setPrCheckError(null);
+    setPrCheckNotice(null);
+    try {
+      const check = await publishPrCheck(repositoryId, {
+        prNumber,
+        headSha: prShaInput.trim(),
+        branch: data?.repository.defaultBranch,
+        executionStatus: testsFailed > 0 ? 'failed' : 'completed',
+        testsPassed,
+        testsFailed,
+        testsSkipped: 0,
+      });
+      setPrChecks((prev) => [check, ...prev.filter((item) => item.id !== check.id)]);
+      setPrCheckNotice(
+        `PR #${check.prNumber} check recorded (${check.conclusion}). ${check.deliveryNote}`,
+      );
+    } catch (err: unknown) {
+      setPrCheckError(err instanceof Error ? err.message : 'Unable to publish PR check update.');
+    } finally {
+      setIsPublishingCheck(false);
     }
   };
 
@@ -280,6 +329,113 @@ export function RepositoryEventsPage({
               </ul>
             )}
           </div>
+        )}
+      </article>
+
+      <article className="status-card" data-testid="pr-checks-card">
+        <div className="status-card-header">
+          <h3 className="feature-card-title">Pull Request Checks &amp; GitHub Status</h3>
+          <span
+            className={prCommentsEnabled ? 'status-pill status-pill--ok' : 'status-pill'}
+            data-testid="pr-comments-mode-badge"
+          >
+            {prCommentsEnabled ? 'PR comments enabled' : 'PR comments disabled'}
+          </span>
+        </div>
+        <div className="invite-form-grid">
+          <input
+            type="number"
+            min="1"
+            className="auth-input"
+            placeholder="PR #"
+            aria-label="Pull request number"
+            value={prNumberInput}
+            data-testid="pr-check-number-input"
+            onChange={(event) => setPrNumberInput(event.target.value)}
+          />
+          <input
+            type="text"
+            className="auth-input"
+            placeholder="Commit SHA"
+            aria-label="Pull request head SHA"
+            value={prShaInput}
+            data-testid="pr-check-sha-input"
+            onChange={(event) => setPrShaInput(event.target.value)}
+          />
+          <input
+            type="number"
+            min="0"
+            className="auth-input"
+            placeholder="Passed"
+            aria-label="Tests passed"
+            value={prPassedInput}
+            data-testid="pr-check-passed-input"
+            onChange={(event) => setPrPassedInput(event.target.value)}
+          />
+          <input
+            type="number"
+            min="0"
+            className="auth-input"
+            placeholder="Failed"
+            aria-label="Tests failed"
+            value={prFailedInput}
+            data-testid="pr-check-failed-input"
+            onChange={(event) => setPrFailedInput(event.target.value)}
+          />
+          <button
+            type="button"
+            className="cta-button cta-button--primary"
+            disabled={isPublishingCheck}
+            data-testid="publish-pr-check-button"
+            onClick={() => void handlePublishPrCheck()}
+          >
+            {isPublishingCheck ? 'Updating...' : 'Update PR Check'}
+          </button>
+        </div>
+        {prCheckNotice && (
+          <div className="auth-alert auth-alert--success" role="status" data-testid="pr-check-notice">
+            <span>{prCheckNotice}</span>
+          </div>
+        )}
+        {prCheckError && (
+          <p className="status-error-text" data-testid="pr-check-error">
+            {prCheckError}
+          </p>
+        )}
+        {prChecks.length === 0 ? (
+          <p className="feature-card-body" data-testid="pr-checks-empty">
+            No PR check updates recorded yet. Trigger an update above or complete a PR execution job.
+          </p>
+        ) : (
+          <ul className="org-list" data-testid="pr-checks-list">
+            {prChecks.map((check) => (
+              <li key={check.id} className="org-list-row" data-testid={`pr-check-row-${check.id}`}>
+                <div>
+                  <div className="hero-badge-row">
+                    <span
+                      className={
+                        check.conclusion === 'success'
+                          ? 'status-pill status-pill--ok'
+                          : check.conclusion === 'failure'
+                            ? 'status-pill status-pill--error'
+                            : 'status-pill status-pill--loading'
+                      }
+                    >
+                      {check.conclusion}
+                    </span>
+                    <span className="badge">PR #{check.prNumber}</span>
+                    <code>{check.headSha.slice(0, 7)}</code>
+                    <span className="badge">status: {check.commitStatusState}</span>
+                    <span className="badge">
+                      comment: {check.commentDeliveryState}
+                    </span>
+                  </div>
+                  <p className="feature-card-body">{check.summary}</p>
+                  <p className="feature-card-body">{check.deliveryNote}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
         )}
       </article>
 

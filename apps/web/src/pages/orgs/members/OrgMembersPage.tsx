@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { AuthUser } from '../../auth';
 import {
   createInvitation,
+  getOrgGithubSettings,
   getOrganization,
   getSubscription,
   listMembers,
@@ -10,8 +11,10 @@ import {
   revokeInvitation,
   ROLE_LABELS,
   updateMemberRole,
+  updateOrgGithubSettings,
   updateSubscription,
   type InvitationSummary,
+  type OrganizationGithubSettingsResponse,
   type OrganizationMemberSummary,
   type OrganizationRole,
   type OrganizationSummary,
@@ -65,17 +68,25 @@ export function OrgMembersPage({
   const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlan>('free');
   const [selectedSubStatus, setSelectedSubStatus] = useState<SubscriptionStatus>('active');
   const [isUpdatingPlan, setIsUpdatingPlan] = useState(false);
+  const [githubSettings, setGithubSettings] = useState<OrganizationGithubSettingsResponse | null>(
+    null,
+  );
+  const [prCommentsEnabled, setPrCommentsEnabled] = useState(false);
+  const [prStatusChecksEnabled, setPrStatusChecksEnabled] = useState(true);
+  const [checkName, setCheckName] = useState('TesyPilot AI Tests');
+  const [isSavingGithubSettings, setIsSavingGithubSettings] = useState(false);
 
   const loadAll = useCallback(
     async (signal?: AbortSignal) => {
       setLoading(true);
       setError(null);
       try {
-        const [orgData, membersData, invitesData, subData] = await Promise.all([
+        const [orgData, membersData, invitesData, subData, ghSettings] = await Promise.all([
           getOrganization(orgId, signal),
           listMembers(orgId, signal),
           listOrgInvitations(orgId, signal),
           getSubscription(orgId, signal),
+          getOrgGithubSettings(orgId, signal).catch(() => null),
         ]);
         setOrg(orgData);
         setMembers(membersData);
@@ -83,6 +94,12 @@ export function OrgMembersPage({
         setSubscription(subData);
         setSelectedPlan(subData.plan);
         setSelectedSubStatus(subData.status);
+        if (ghSettings) {
+          setGithubSettings(ghSettings);
+          setPrCommentsEnabled(Boolean(ghSettings.prCommentsEnabled));
+          setPrStatusChecksEnabled(Boolean(ghSettings.prStatusChecksEnabled));
+          setCheckName(ghSettings.checkName || 'TesyPilot AI Tests');
+        }
       } catch (err: unknown) {
         if (err instanceof DOMException && err.name === 'AbortError') {
           return;
@@ -207,6 +224,31 @@ export function OrgMembersPage({
       setError(err instanceof Error ? err.message : 'Unable to update subscription plan.');
     } finally {
       setIsUpdatingPlan(false);
+    }
+  };
+
+  const handleGithubSettingsSave = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setIsSavingGithubSettings(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const updated = await updateOrgGithubSettings(orgId, {
+        prStatusChecksEnabled,
+        prCommentsEnabled,
+        checkName: checkName.trim() || 'TesyPilot AI Tests',
+      });
+      setGithubSettings(updated);
+      setPrCommentsEnabled(updated.prCommentsEnabled);
+      setPrStatusChecksEnabled(updated.prStatusChecksEnabled);
+      setCheckName(updated.checkName);
+      setNotice(
+        `GitHub PR settings saved (PR comments ${updated.prCommentsEnabled ? 'enabled' : 'disabled'}).`,
+      );
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to save GitHub PR settings.');
+    } finally {
+      setIsSavingGithubSettings(false);
     }
   };
 
@@ -532,6 +574,70 @@ export function OrgMembersPage({
                 )}
               </article>
             )}
+
+            <article className="status-card" data-testid="org-github-settings-card">
+              <div className="status-card-header">
+                <h3 className="feature-card-title">GitHub PR Checks &amp; Comments</h3>
+                <span
+                  className={
+                    prCommentsEnabled ? 'status-pill status-pill--ok' : 'status-pill'
+                  }
+                  data-testid="org-pr-comments-status"
+                >
+                  PR comments: {prCommentsEnabled ? 'Enabled' : 'Disabled'}
+                </span>
+              </div>
+              {isAdmin ? (
+                <form
+                  className="invite-form-grid"
+                  onSubmit={(event) => void handleGithubSettingsSave(event)}
+                >
+                  <input
+                    type="text"
+                    className="auth-input"
+                    placeholder="Check name"
+                    aria-label="GitHub check name"
+                    value={checkName}
+                    disabled={isSavingGithubSettings}
+                    data-testid="github-check-name-input"
+                    onChange={(event) => setCheckName(event.target.value)}
+                  />
+                  <label className="feature-card-body">
+                    <input
+                      type="checkbox"
+                      checked={prStatusChecksEnabled}
+                      disabled={isSavingGithubSettings}
+                      data-testid="github-status-checks-toggle"
+                      onChange={(event) => setPrStatusChecksEnabled(event.target.checked)}
+                    />{' '}
+                    Update PR status &amp; GitHub Checks
+                  </label>
+                  <label className="feature-card-body">
+                    <input
+                      type="checkbox"
+                      checked={prCommentsEnabled}
+                      disabled={isSavingGithubSettings}
+                      data-testid="github-pr-comments-toggle"
+                      onChange={(event) => setPrCommentsEnabled(event.target.checked)}
+                    />{' '}
+                    Post PR summary comments
+                  </label>
+                  <button
+                    type="submit"
+                    className="cta-button cta-button--primary"
+                    disabled={isSavingGithubSettings}
+                    data-testid="github-settings-save"
+                  >
+                    {isSavingGithubSettings ? 'Saving...' : 'Save PR settings'}
+                  </button>
+                </form>
+              ) : (
+                <p className="feature-card-body">
+                  Check name: <code>{githubSettings?.checkName ?? checkName}</code> · Only
+                  organization Admins can update GitHub PR settings.
+                </p>
+              )}
+            </article>
           </>
         )
       )}
