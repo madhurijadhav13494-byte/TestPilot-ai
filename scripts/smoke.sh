@@ -14,6 +14,9 @@ if [[ -z "${API_URL}" ]]; then
   exit 1
 fi
 
+COOKIE_JAR="$(mktemp)"
+trap 'rm -f "${COOKIE_JAR}"' EXIT
+
 echo "Checking API health at ${API_URL}/api/v1/health..."
 api_body="$(curl -fsS --max-time 10 "${API_URL%/}/api/v1/health")"
 echo "${api_body}" | grep -q '"status":"ok"' || {
@@ -47,6 +50,10 @@ echo "${db_body}" | grep -q '"pendingCount":0' || {
   echo "FAIL: API database has pending migrations: ${db_body}" >&2
   exit 1
 }
+echo "${db_body}" | grep -q '0001_initial_auth_and_orgs.sql' || {
+  echo "FAIL: initial auth migration not applied: ${db_body}" >&2
+  exit 1
+}
 
 echo "Checking web health at ${WEB_URL}/health..."
 web_health="$(curl -fsS --max-time 10 "${WEB_URL%/}/health")"
@@ -76,6 +83,110 @@ echo "${proxy_db_body}" | grep -q '"table":"schema_migrations"' || {
   echo "FAIL: proxied database migrations table missing: ${proxy_db_body}" >&2
   exit 1
 }
+
+echo "Checking auth flow through web proxy at ${WEB_URL}/api/v1/auth/*..."
+smoke_nonce="$(date +%s)-$$-$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+smoke_email="smoke-${smoke_nonce}@example.com"
+smoke_pass="SmokePass123"
+smoke_name="Smoke Tester"
+
+register_payload="{\"email\":\"${smoke_email}\",\"password\":\"${smoke_pass}\",\"name\":\"${smoke_name}\"}"
+register_resp="$(curl -sS --max-time 10 -c "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -H 'Content-Type: application/json' \
+  -d "${register_payload}" \
+  "${WEB_URL%/}/api/v1/auth/register")"
+register_code="$(echo "${register_resp}" | tail -n 1)"
+register_body="$(echo "${register_resp}" | sed '$d')"
+if [[ "${register_code}" != "201" ]]; then
+  echo "FAIL: expected 201 from register, got ${register_code}: ${register_body}" >&2
+  exit 1
+fi
+echo "${register_body}" | grep -q "\"email\":\"${smoke_email}\"" || {
+  echo "FAIL: register response missing email: ${register_body}" >&2
+  exit 1
+}
+echo "${register_body}" | grep -q '"sessionToken":"' || {
+  echo "FAIL: register response missing sessionToken: ${register_body}" >&2
+  exit 1
+}
+
+dup_code="$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' \
+  -H 'Content-Type: application/json' \
+  -d "${register_payload}" \
+  "${WEB_URL%/}/api/v1/auth/register")"
+if [[ "${dup_code}" != "409" ]]; then
+  echo "FAIL: expected 409 for duplicate email registration, got ${dup_code}" >&2
+  exit 1
+fi
+
+session_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  "${WEB_URL%/}/api/v1/auth/session")"
+session_code="$(echo "${session_resp}" | tail -n 1)"
+session_body="$(echo "${session_resp}" | sed '$d')"
+if [[ "${session_code}" != "200" ]]; then
+  echo "FAIL: expected 200 from session check, got ${session_code}: ${session_body}" >&2
+  exit 1
+fi
+echo "${session_body}" | grep -q "\"email\":\"${smoke_email}\"" || {
+  echo "FAIL: session response missing email: ${session_body}" >&2
+  exit 1
+}
+
+logout_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' \
+  -X POST "${WEB_URL%/}/api/v1/auth/logout")"
+if [[ "${logout_code}" != "204" ]]; then
+  echo "FAIL: expected 204 from logout, got ${logout_code}" >&2
+  exit 1
+fi
+
+after_logout_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/auth/session")"
+if [[ "${after_logout_code}" != "401" ]]; then
+  echo "FAIL: expected 401 from session after logout, got ${after_logout_code}" >&2
+  exit 1
+fi
+
+bad_login_code="$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' \
+  -H 'Content-Type: application/json' \
+  -d "{\"email\":\"${smoke_email}\",\"password\":\"WrongPassword1\"}" \
+  "${WEB_URL%/}/api/v1/auth/login")"
+if [[ "${bad_login_code}" != "401" ]]; then
+  echo "FAIL: expected 401 for wrong password login, got ${bad_login_code}" >&2
+  exit 1
+fi
+
+rm -f "${COOKIE_JAR}"
+COOKIE_JAR="$(mktemp)"
+login_resp="$(curl -sS --max-time 10 -c "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -H 'Content-Type: application/json' \
+  -d "{\"email\":\"${smoke_email}\",\"password\":\"${smoke_pass}\"}" \
+  "${WEB_URL%/}/api/v1/auth/login")"
+login_code="$(echo "${login_resp}" | tail -n 1)"
+login_body="$(echo "${login_resp}" | sed '$d')"
+if [[ "${login_code}" != "200" ]]; then
+  echo "FAIL: expected 200 from login, got ${login_code}: ${login_body}" >&2
+  exit 1
+fi
+echo "${login_body}" | grep -q '"sessionToken":"' || {
+  echo "FAIL: login response missing sessionToken: ${login_body}" >&2
+  exit 1
+}
+
+final_logout_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' \
+  -X POST "${WEB_URL%/}/api/v1/auth/logout")"
+if [[ "${final_logout_code}" != "204" ]]; then
+  echo "FAIL: expected 204 from final logout, got ${final_logout_code}" >&2
+  exit 1
+fi
+
+echo "Checking SPA auth routes at ${WEB_URL}/login and ${WEB_URL}/register..."
+for route in /login /register; do
+  route_code="$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "${WEB_URL%/}${route}")"
+  if [[ "${route_code}" != "200" ]]; then
+    echo "FAIL: expected 200 from ${route}, got ${route_code}" >&2
+    exit 1
+  fi
+done
 
 echo "Checking web root at ${WEB_URL}/..."
 web_html="$(curl -fsS --max-time 10 "${WEB_URL%/}/")"

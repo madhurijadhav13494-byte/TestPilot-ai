@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
+import { AuthPage, getCurrentSession, logoutUser, type AuthUser } from './pages/auth';
 
 export type Theme = 'light' | 'dark';
+
+type RoutePath = '/' | '/login' | '/register';
 
 type ConnectionState = 'loading' | 'connected' | 'unavailable';
 
@@ -33,6 +36,20 @@ interface ApiHealthPayload {
 }
 
 const THEME_STORAGE_KEY = 'tesypilot-theme';
+
+function normalizeRoute(pathname: string): RoutePath {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean === '/login') return '/login';
+  if (clean === '/register') return '/register';
+  return '/';
+}
+
+function getInitialRoute(): RoutePath {
+  if (typeof window === 'undefined') {
+    return '/';
+  }
+  return normalizeRoute(window.location.pathname);
+}
 
 function getInitialTheme(): Theme {
   try {
@@ -139,10 +156,33 @@ function pillClass(variant: 'ok' | 'warn' | 'error' | 'loading'): string {
 
 export function App() {
   const [theme, setTheme] = useState<Theme>(getInitialTheme);
+  const [route, setRoute] = useState<RoutePath>(getInitialRoute);
   const [apiStatus, setApiStatus] = useState<ConnectionState>('loading');
   const [health, setHealth] = useState<ApiHealthPayload | null>(null);
   const [requestError, setRequestError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
+
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const [sessionLoading, setSessionLoading] = useState(true);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
+
+  const navigate = useCallback((nextRoute: RoutePath) => {
+    setRoute(nextRoute);
+    if (typeof window !== 'undefined' && window.location.pathname !== nextRoute) {
+      window.history.pushState({}, '', nextRoute);
+    }
+  }, []);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setRoute(normalizeRoute(window.location.pathname));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, []);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -196,14 +236,59 @@ export function App() {
     }
   }, []);
 
+  const fetchSession = useCallback(async (signal?: AbortSignal) => {
+    if (typeof fetch !== 'function') {
+      setCurrentUser(null);
+      setSessionLoading(false);
+      return;
+    }
+
+    setSessionLoading(true);
+    try {
+      const session = await getCurrentSession(signal);
+      setCurrentUser(session?.user ?? null);
+    } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return;
+      }
+      setCurrentUser(null);
+    } finally {
+      setSessionLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     const controller = new AbortController();
     void fetchHealth(controller.signal);
+    void fetchSession(controller.signal);
 
     return () => {
       controller.abort();
     };
-  }, [fetchHealth]);
+  }, [fetchHealth, fetchSession]);
+
+  const handleAuthSuccess = useCallback(
+    (user: AuthUser) => {
+      setCurrentUser(user);
+      setAuthNotice(`Signed in as ${user.name}`);
+      navigate('/');
+    },
+    [navigate],
+  );
+
+  const handleLogout = useCallback(async () => {
+    setIsLoggingOut(true);
+    try {
+      await logoutUser();
+      setCurrentUser(null);
+      setAuthNotice('You have been signed out.');
+      navigate('/login');
+    } catch (err: unknown) {
+      setAuthNotice(err instanceof Error ? err.message : 'Unable to sign out right now.');
+    } finally {
+      setIsLoggingOut(false);
+    }
+  }, [navigate]);
 
   const toggleTheme = () => {
     setTheme((prev) => (prev === 'light' ? 'dark' : 'light'));
@@ -223,13 +308,81 @@ export function App() {
     <div className="app-shell" data-testid="app-shell" data-theme={theme}>
       <header className="app-header">
         <div className="app-header-inner">
-          <div className="brand">
-            <span className="brand-mark" aria-hidden="true">
-              TP
-            </span>
-            <h1 className="brand-title">TesyPilot AI</h1>
+          <div className="brand-group">
+            <a
+              href="/"
+              className="brand brand-link"
+              onClick={(event) => {
+                event.preventDefault();
+                navigate('/');
+              }}
+            >
+              <span className="brand-mark" aria-hidden="true">
+                TP
+              </span>
+              <h1 className="brand-title">TesyPilot AI</h1>
+            </a>
+
+            <nav className="header-nav" aria-label="Main navigation">
+              <a
+                href="/"
+                className={route === '/' ? 'nav-link nav-link--active' : 'nav-link'}
+                data-testid="nav-overview"
+                onClick={(event) => {
+                  event.preventDefault();
+                  navigate('/');
+                }}
+              >
+                Overview
+              </a>
+              {!currentUser && (
+                <>
+                  <a
+                    href="/login"
+                    className={route === '/login' ? 'nav-link nav-link--active' : 'nav-link'}
+                    data-testid="nav-login"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      setAuthNotice(null);
+                      navigate('/login');
+                    }}
+                  >
+                    Sign in
+                  </a>
+                  <a
+                    href="/register"
+                    className={route === '/register' ? 'nav-link nav-link--active' : 'nav-link'}
+                    data-testid="nav-register"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      setAuthNotice(null);
+                      navigate('/register');
+                    }}
+                  >
+                    Create account
+                  </a>
+                </>
+              )}
+            </nav>
           </div>
+
           <div className="header-actions">
+            {currentUser && (
+              <div className="header-user" data-testid="header-user-menu">
+                <span className="header-user-email" data-testid="header-user-email">
+                  {currentUser.email}
+                </span>
+                <button
+                  type="button"
+                  className="refresh-button"
+                  data-testid="logout-button"
+                  onClick={() => void handleLogout()}
+                  disabled={isLoggingOut}
+                >
+                  {isLoggingOut ? 'Signing out...' : 'Sign out'}
+                </button>
+              </div>
+            )}
             <button
               type="button"
               className="theme-toggle"
@@ -246,165 +399,240 @@ export function App() {
       </header>
 
       <main className="app-main">
-        <section className="hero-card" aria-labelledby="platform-overview">
-          <div className="hero-badge-row">
-            <span className="badge">Quality Engineering Platform</span>
-            <span
-              className={pillClass(
-                apiStatus === 'connected'
-                  ? 'ok'
-                  : apiStatus === 'unavailable'
-                    ? 'error'
-                    : 'loading',
-              )}
-              data-testid="api-status"
-            >
-              {apiStatus === 'connected'
-                ? 'API Connected'
-                : apiStatus === 'unavailable'
-                  ? 'API Unavailable'
-                  : 'Checking API...'}
-            </span>
-          </div>
-          <h2 id="platform-overview" className="feature-card-title">
-            Autonomous Quality Engineering
-          </h2>
-          <p className="hero-description">
-            Autonomous AI-powered software testing and quality engineering platform.
-          </p>
-        </section>
-
-        <section
-          className="status-section"
-          aria-labelledby="system-status-heading"
-          data-testid="system-status"
-        >
-          <div className="status-section-header">
-            <div>
-              <h2 id="system-status-heading" className="feature-card-title">
-                System Status
-              </h2>
-              <p className="feature-card-body">
-                Live connectivity and schema migration state reported by the backend API.
-              </p>
-            </div>
+        {authNotice && (
+          <div className="auth-alert auth-alert--success" role="status" data-testid="auth-notice">
+            <span>{authNotice}</span>
             <button
               type="button"
-              className="refresh-button"
-              data-testid="refresh-status"
-              onClick={() => void fetchHealth()}
-              disabled={isRefreshing}
+              className="auth-inline-toggle"
+              onClick={() => setAuthNotice(null)}
+              aria-label="Dismiss message"
             >
-              {isRefreshing ? 'Refreshing...' : 'Refresh Status'}
+              Dismiss
             </button>
           </div>
+        )}
 
-          <div className="status-grid">
-            <article className="status-card" data-testid="database-status-card">
-              <div className="status-card-header">
-                <h3 className="feature-card-title">PostgreSQL Database</h3>
+        {route === '/login' || route === '/register' ? (
+          <AuthPage
+            mode={route === '/login' ? 'login' : 'register'}
+            onModeChange={(nextMode) => {
+              setAuthNotice(null);
+              navigate(nextMode === 'login' ? '/login' : '/register');
+            }}
+            onSuccess={handleAuthSuccess}
+            onNavigateHome={() => navigate('/')}
+          />
+        ) : (
+          <>
+            <section className="hero-card" aria-labelledby="platform-overview">
+              <div className="hero-badge-row">
+                <span className="badge">Quality Engineering Platform</span>
                 <span
                   className={pillClass(
-                    dbState === 'connected'
+                    apiStatus === 'connected'
                       ? 'ok'
-                      : dbState === 'unavailable'
+                      : apiStatus === 'unavailable'
                         ? 'error'
                         : 'loading',
                   )}
-                  data-testid="database-status"
+                  data-testid="api-status"
                 >
-                  {dbState === 'connected'
-                    ? 'Connected'
-                    : dbState === 'unavailable'
-                      ? 'Unavailable'
-                      : 'Checking...'}
+                  {apiStatus === 'connected'
+                    ? 'API Connected'
+                    : apiStatus === 'unavailable'
+                      ? 'API Unavailable'
+                      : 'Checking API...'}
                 </span>
               </div>
-              <dl className="status-meta">
-                <div className="status-meta-row">
-                  <dt>Database</dt>
-                  <dd data-testid="database-name">{db?.database ?? '—'}</dd>
+              <h2 id="platform-overview" className="feature-card-title">
+                Autonomous Quality Engineering
+              </h2>
+              <p className="hero-description">
+                Autonomous AI-powered software testing and quality engineering platform.
+              </p>
+
+              <div className="hero-actions" data-testid="account-cta">
+                {sessionLoading ? (
+                  <span className="status-pill status-pill--loading" data-testid="session-status">
+                    Checking session...
+                  </span>
+                ) : currentUser ? (
+                  <div className="signed-in-bar" data-testid="session-status">
+                    <span className="status-pill status-pill--ok">
+                      Signed in as {currentUser.name}
+                    </span>
+                    <button
+                      type="button"
+                      className="refresh-button"
+                      onClick={() => void handleLogout()}
+                      disabled={isLoggingOut}
+                    >
+                      {isLoggingOut ? 'Signing out...' : 'Sign out'}
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <a
+                      href="/register"
+                      className="cta-button cta-button--primary"
+                      data-testid="hero-register-link"
+                      onClick={(event) => {
+                        event.preventDefault();
+                        setAuthNotice(null);
+                        navigate('/register');
+                      }}
+                    >
+                      Create account
+                    </a>
+                    <a
+                      href="/login"
+                      className="cta-button cta-button--secondary"
+                      data-testid="hero-login-link"
+                      onClick={(event) => {
+                        event.preventDefault();
+                        setAuthNotice(null);
+                        navigate('/login');
+                      }}
+                    >
+                      Sign in
+                    </a>
+                  </>
+                )}
+              </div>
+            </section>
+
+            <section
+              className="status-section"
+              aria-labelledby="system-status-heading"
+              data-testid="system-status"
+            >
+              <div className="status-section-header">
+                <div>
+                  <h2 id="system-status-heading" className="feature-card-title">
+                    System Status
+                  </h2>
+                  <p className="feature-card-body">
+                    Live connectivity and schema migration state reported by the backend API.
+                  </p>
                 </div>
-                <div className="status-meta-row">
-                  <dt>Server Version</dt>
-                  <dd data-testid="database-version">{db?.serverVersion ?? '—'}</dd>
-                </div>
-                <div className="status-meta-row">
-                  <dt>Latency</dt>
-                  <dd data-testid="database-latency">
-                    {typeof db?.latencyMs === 'number' ? `${db.latencyMs} ms` : '—'}
-                  </dd>
-                </div>
-                <div className="status-meta-row">
-                  <dt>Environment</dt>
-                  <dd data-testid="api-env">{health?.env ?? '—'}</dd>
-                </div>
-              </dl>
-              {(db?.error || requestError) && (
-                <p className="status-error-text" data-testid="database-error">
-                  {db?.error ?? requestError}
+                <button
+                  type="button"
+                  className="refresh-button"
+                  data-testid="refresh-status"
+                  onClick={() => void fetchHealth()}
+                  disabled={isRefreshing}
+                >
+                  {isRefreshing ? 'Refreshing...' : 'Refresh Status'}
+                </button>
+              </div>
+
+              <div className="status-grid">
+                <article className="status-card" data-testid="database-status-card">
+                  <div className="status-card-header">
+                    <h3 className="feature-card-title">PostgreSQL Database</h3>
+                    <span
+                      className={pillClass(
+                        dbState === 'connected'
+                          ? 'ok'
+                          : dbState === 'unavailable'
+                            ? 'error'
+                            : 'loading',
+                      )}
+                      data-testid="database-status"
+                    >
+                      {dbState === 'connected'
+                        ? 'Connected'
+                        : dbState === 'unavailable'
+                          ? 'Unavailable'
+                          : 'Checking...'}
+                    </span>
+                  </div>
+                  <dl className="status-meta">
+                    <div className="status-meta-row">
+                      <dt>Database</dt>
+                      <dd data-testid="database-name">{db?.database ?? '—'}</dd>
+                    </div>
+                    <div className="status-meta-row">
+                      <dt>Server Version</dt>
+                      <dd data-testid="database-version">{db?.serverVersion ?? '—'}</dd>
+                    </div>
+                    <div className="status-meta-row">
+                      <dt>Latency</dt>
+                      <dd data-testid="database-latency">
+                        {typeof db?.latencyMs === 'number' ? `${db.latencyMs} ms` : '—'}
+                      </dd>
+                    </div>
+                    <div className="status-meta-row">
+                      <dt>Environment</dt>
+                      <dd data-testid="api-env">{health?.env ?? '—'}</dd>
+                    </div>
+                  </dl>
+                  {(db?.error || requestError) && (
+                    <p className="status-error-text" data-testid="database-error">
+                      {db?.error ?? requestError}
+                    </p>
+                  )}
+                </article>
+
+                <article className="status-card" data-testid="migrations-status-card">
+                  <div className="status-card-header">
+                    <h3 className="feature-card-title">Schema Migrations</h3>
+                    <span
+                      className={pillClass(migrationSummary.variant)}
+                      data-testid="migrations-status"
+                    >
+                      {migrationSummary.label}
+                    </span>
+                  </div>
+                  <dl className="status-meta">
+                    <div className="status-meta-row">
+                      <dt>Tracking Table</dt>
+                      <dd data-testid="migrations-table">{db?.migrations?.table ?? '—'}</dd>
+                    </div>
+                    <div className="status-meta-row">
+                      <dt>Applied</dt>
+                      <dd data-testid="migrations-applied-count">
+                        {typeof db?.migrations?.appliedCount === 'number'
+                          ? db.migrations.appliedCount
+                          : '—'}
+                      </dd>
+                    </div>
+                    <div className="status-meta-row">
+                      <dt>Pending</dt>
+                      <dd data-testid="migrations-pending-count">
+                        {typeof db?.migrations?.pendingCount === 'number'
+                          ? db.migrations.pendingCount
+                          : '—'}
+                      </dd>
+                    </div>
+                    <div className="status-meta-row">
+                      <dt>Latest Migration</dt>
+                      <dd data-testid="migrations-latest">
+                        {db?.migrations ? (db.migrations.latest ?? 'None applied yet') : '—'}
+                      </dd>
+                    </div>
+                  </dl>
+                </article>
+              </div>
+
+              {health?.timestamp && (
+                <p className="status-timestamp" data-testid="status-timestamp">
+                  Last checked: {health.timestamp}
                 </p>
               )}
-            </article>
+            </section>
 
-            <article className="status-card" data-testid="migrations-status-card">
-              <div className="status-card-header">
-                <h3 className="feature-card-title">Schema Migrations</h3>
-                <span
-                  className={pillClass(migrationSummary.variant)}
-                  data-testid="migrations-status"
-                >
-                  {migrationSummary.label}
-                </span>
-              </div>
-              <dl className="status-meta">
-                <div className="status-meta-row">
-                  <dt>Tracking Table</dt>
-                  <dd data-testid="migrations-table">{db?.migrations?.table ?? '—'}</dd>
-                </div>
-                <div className="status-meta-row">
-                  <dt>Applied</dt>
-                  <dd data-testid="migrations-applied-count">
-                    {typeof db?.migrations?.appliedCount === 'number'
-                      ? db.migrations.appliedCount
-                      : '—'}
-                  </dd>
-                </div>
-                <div className="status-meta-row">
-                  <dt>Pending</dt>
-                  <dd data-testid="migrations-pending-count">
-                    {typeof db?.migrations?.pendingCount === 'number'
-                      ? db.migrations.pendingCount
-                      : '—'}
-                  </dd>
-                </div>
-                <div className="status-meta-row">
-                  <dt>Latest Migration</dt>
-                  <dd data-testid="migrations-latest">
-                    {db?.migrations
-                      ? (db.migrations.latest ?? 'None applied yet')
-                      : '—'}
-                  </dd>
-                </div>
-              </dl>
-            </article>
-          </div>
-
-          {health?.timestamp && (
-            <p className="status-timestamp" data-testid="status-timestamp">
-              Last checked: {health.timestamp}
-            </p>
-          )}
-        </section>
-
-        <section className="feature-grid" aria-label="Platform capabilities">
-          {CAPABILITIES.map((cap) => (
-            <article key={cap.title} className="feature-card">
-              <h3 className="feature-card-title">{cap.title}</h3>
-              <p className="feature-card-body">{cap.description}</p>
-            </article>
-          ))}
-        </section>
+            <section className="feature-grid" aria-label="Platform capabilities">
+              {CAPABILITIES.map((cap) => (
+                <article key={cap.title} className="feature-card">
+                  <h3 className="feature-card-title">{cap.title}</h3>
+                  <p className="feature-card-body">{cap.description}</p>
+                </article>
+              ))}
+            </section>
+          </>
+        )}
       </main>
     </div>
   );

@@ -15,12 +15,61 @@ test.describe('TesyPilot AI platform smoke', () => {
       shell.getByText('Autonomous AI-powered software testing and quality engineering platform.'),
     ).toBeVisible();
 
+    await expect(page.getByTestId('nav-login')).toBeVisible();
+    await expect(page.getByTestId('nav-register')).toBeVisible();
+
     const statusSection = page.getByTestId('system-status');
     await expect(statusSection).toBeVisible();
     await expect(page.getByTestId('api-status')).toHaveText('API Connected');
     await expect(page.getByTestId('database-status')).toHaveText('Connected');
     await expect(page.getByTestId('migrations-table')).toHaveText('schema_migrations');
     await expect(page.getByTestId('migrations-status')).toHaveText('Up to date');
+  });
+
+  test('supports user registration, session persistence, logout, and login from home links', async ({
+    page,
+  }) => {
+    const uniqueEmail = `e2e-${Date.now()}-${Math.floor(Math.random() * 10000)}@example.com`;
+    const password = 'PlaywrightPass123';
+
+    await page.goto('/');
+    await page.getByTestId('hero-register-link').click();
+    await expect(page.getByTestId('register-page')).toBeVisible();
+    await expect(page.getByTestId('register-page')).toHaveAttribute('data-form-state', 'empty');
+
+    // Verify client-side validation error state on empty submit
+    await page.getByTestId('register-submit').click();
+    await expect(page.getByTestId('register-page')).toHaveAttribute('data-form-state', 'error');
+    await expect(page.getByTestId('register-name-error')).toBeVisible();
+
+    // Register a new user
+    await page.getByTestId('register-name-input').fill('E2E Tester');
+    await page.getByTestId('register-email-input').fill(uniqueEmail);
+    await page.getByTestId('register-password-input').fill(password);
+    await expect(page.getByTestId('register-page')).toHaveAttribute('data-form-state', 'filled');
+    await page.getByTestId('register-submit').click();
+
+    await expect(page.getByTestId('header-user-email')).toHaveText(uniqueEmail);
+
+    // Confirm session survives page reload
+    await page.reload();
+    await expect(page.getByTestId('header-user-email')).toHaveText(uniqueEmail);
+
+    // Log out
+    await page.getByTestId('logout-button').click();
+    await expect(page.getByTestId('login-page')).toBeVisible();
+    await expect(page.getByTestId('header-user-menu')).toHaveCount(0);
+
+    // Verify invalid password error state
+    await page.getByTestId('login-email-input').fill(uniqueEmail);
+    await page.getByTestId('login-password-input').fill('WrongPass1');
+    await page.getByTestId('login-submit').click();
+    await expect(page.getByTestId('auth-error')).toContainText('Invalid email or password');
+
+    // Log back in with valid credentials
+    await page.getByTestId('login-password-input').fill(password);
+    await page.getByTestId('login-submit').click();
+    await expect(page.getByTestId('header-user-email')).toHaveText(uniqueEmail);
   });
 
   test('toggles light and dark theme and persists across reloads', async ({ page }) => {
