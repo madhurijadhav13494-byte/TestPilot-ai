@@ -1,9 +1,203 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AuthPage, getCurrentSession, logoutUser, type AuthUser } from './pages/auth';
+import { applyThemeTokens, type ThemeMode } from './theme/tokens';
 
-export type Theme = 'light' | 'dark';
+export type Theme = ThemeMode;
 
-type RoutePath = '/' | '/login' | '/register';
+export type ModuleRoutePath =
+  | '/dashboard'
+  | '/organizations'
+  | '/repositories'
+  | '/analysis'
+  | '/test-generation'
+  | '/test-execution'
+  | '/bug-detection'
+  | '/regression'
+  | '/api-testing'
+  | '/e2e-testing'
+  | '/coverage'
+  | '/test-repair'
+  | '/performance'
+  | '/security'
+  | '/reports';
+
+export type RoutePath = '/' | '/login' | '/register' | ModuleRoutePath;
+
+type SidebarSection = 'Platform' | 'Workspace' | 'Testing & AI' | 'Quality & Insights';
+
+export interface AppModuleDefinition {
+  id: string;
+  code: string;
+  name: string;
+  path: ModuleRoutePath;
+  section: SidebarSection;
+  description: string;
+  plannedItems: string[];
+}
+
+export const APP_MODULES: readonly AppModuleDefinition[] = [
+  {
+    id: 'dashboard',
+    code: 'Module N',
+    name: 'Quality Dashboard',
+    path: '/dashboard',
+    section: 'Platform',
+    description:
+      'Centralized software testing and quality metrics across connected repositories, runs, and pull requests.',
+    plannedItems: ['Pass/fail trends', 'Coverage metrics', 'PR status feed'],
+  },
+  {
+    id: 'organizations',
+    code: 'Module A',
+    name: 'Organizations',
+    path: '/organizations',
+    section: 'Workspace',
+    description:
+      'Multi-tenant organization management with team invitations, role-based access control, and billing plans.',
+    plannedItems: ['Teams & roles', 'Member invites', 'Organization isolation'],
+  },
+  {
+    id: 'repositories',
+    code: 'Module B',
+    name: 'Repositories',
+    path: '/repositories',
+    section: 'Workspace',
+    description:
+      'GitHub repository integration for branch tracking, pull request monitoring, webhooks, and status checks.',
+    plannedItems: ['GitHub App sync', 'PR monitoring', 'Branch comparison'],
+  },
+  {
+    id: 'analysis',
+    code: 'Module C',
+    name: 'Code Analysis',
+    path: '/analysis',
+    section: 'Workspace',
+    description:
+      'Intelligent codebase parsing, dependency mapping, API discovery, and impact analysis across your repository.',
+    plannedItems: ['AST parsing', 'Knowledge graph', 'Impact analysis'],
+  },
+  {
+    id: 'test-generation',
+    code: 'Module D',
+    name: 'Test Generation',
+    path: '/test-generation',
+    section: 'Testing & AI',
+    description:
+      'AI-powered unit, integration, API, E2E, and regression test generation with review and approval workflows.',
+    plannedItems: ['Unit & API suites', 'Edge-case discovery', 'Human review queue'],
+  },
+  {
+    id: 'test-execution',
+    code: 'Module E',
+    name: 'Test Execution',
+    path: '/test-execution',
+    section: 'Testing & AI',
+    description:
+      'Isolated Docker-based execution workers with logs, resource limits, artifact capture, and run history.',
+    plannedItems: ['Isolated workers', 'Framework adapters', 'Execution logs'],
+  },
+  {
+    id: 'regression',
+    code: 'Module G',
+    name: 'Smart Regression',
+    path: '/regression',
+    section: 'Testing & AI',
+    description:
+      'Select and run impacted tests automatically when files or functions change relative to the base branch.',
+    plannedItems: ['Diff-to-test mapping', 'Targeted runs', 'Full-suite override'],
+  },
+  {
+    id: 'api-testing',
+    code: 'Module H',
+    name: 'API Testing',
+    path: '/api-testing',
+    section: 'Testing & AI',
+    description:
+      'Automated REST API endpoint discovery, OpenAPI schema validation, auth verification, and latency checks.',
+    plannedItems: ['OpenAPI import', 'Schema validation', 'Response timing'],
+  },
+  {
+    id: 'e2e-testing',
+    code: 'Module I',
+    name: 'E2E Testing',
+    path: '/e2e-testing',
+    section: 'Testing & AI',
+    description:
+      'Playwright-driven browser testing for critical user flows, screenshots, traces, and console error detection.',
+    plannedItems: ['User journeys', 'Screenshots & traces', 'Cross-browser runs'],
+  },
+  {
+    id: 'bug-detection',
+    code: 'Module F',
+    name: 'Bug Detection',
+    path: '/bug-detection',
+    section: 'Quality & Insights',
+    description:
+      'AI failure analysis, stack trace interpretation, severity classification, and root-cause remediation hints.',
+    plannedItems: ['Stack trace triage', 'Severity scoring', 'Root-cause hints'],
+  },
+  {
+    id: 'coverage',
+    code: 'Module J',
+    name: 'Coverage',
+    path: '/coverage',
+    section: 'Quality & Insights',
+    description:
+      'Line, branch, function, and module-level coverage tracking with commit-to-commit trend comparisons.',
+    plannedItems: ['Line & branch data', 'Uncovered hotspots', 'Commit diffs'],
+  },
+  {
+    id: 'test-repair',
+    code: 'Module K',
+    name: 'Test Repair',
+    path: '/test-repair',
+    section: 'Quality & Insights',
+    description:
+      'Investigate failing tests, separate app defects from flaky assumptions, and propose reviewable patches.',
+    plannedItems: ['Patch proposals', 'Flaky test triage', 'Approved re-runs'],
+  },
+  {
+    id: 'performance',
+    code: 'Module L',
+    name: 'Performance',
+    path: '/performance',
+    section: 'Quality & Insights',
+    description:
+      'Controlled load testing, throughput and latency profiling, and performance regression comparisons.',
+    plannedItems: ['Load profiles', 'Latency budgets', 'Bottleneck reports'],
+  },
+  {
+    id: 'security',
+    code: 'Module M',
+    name: 'Security',
+    path: '/security',
+    section: 'Quality & Insights',
+    description:
+      'Static security analysis, dependency vulnerability scanning, secret detection, and configuration checks.',
+    plannedItems: ['SAST & secrets', 'Dependency scans', 'Risk remediation'],
+  },
+  {
+    id: 'reports',
+    code: 'Module O',
+    name: 'Reports',
+    path: '/reports',
+    section: 'Quality & Insights',
+    description:
+      'Exportable PDF, JSON, and CSV test reports with PR summaries and configurable quality notifications.',
+    plannedItems: ['PDF/JSON/CSV exports', 'PR summaries', 'Alert routing'],
+  },
+] as const;
+
+const MODULE_BY_PATH = new Map<string, AppModuleDefinition>(
+  APP_MODULES.map((mod) => [mod.path, mod]),
+);
+
+const SIDEBAR_SECTIONS: readonly SidebarSection[] = [
+  'Platform',
+  'Workspace',
+  'Testing & AI',
+  'Quality & Insights',
+];
 
 type ConnectionState = 'loading' | 'connected' | 'unavailable';
 
@@ -41,6 +235,9 @@ function normalizeRoute(pathname: string): RoutePath {
   const clean = pathname.replace(/\/+$/, '') || '/';
   if (clean === '/login') return '/login';
   if (clean === '/register') return '/register';
+  if (MODULE_BY_PATH.has(clean)) {
+    return clean as ModuleRoutePath;
+  }
   return '/';
 }
 
@@ -110,6 +307,301 @@ function MoonIcon() {
   );
 }
 
+function MenuIcon() {
+  return (
+    <svg
+      className="theme-toggle-icon"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <line x1="4" x2="20" y1="6" y2="6" />
+      <line x1="4" x2="20" y1="12" y2="12" />
+      <line x1="4" x2="20" y1="18" y2="18" />
+    </svg>
+  );
+}
+
+function ModuleIcon({ id }: { id: string }) {
+  switch (id) {
+    case 'overview':
+      return (
+        <svg
+          className="sidebar-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+          <polyline points="9 22 9 12 15 12 15 22" />
+        </svg>
+      );
+    case 'dashboard':
+      return (
+        <svg
+          className="sidebar-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <rect x="3" y="3" width="7" height="7" rx="1" />
+          <rect x="14" y="3" width="7" height="7" rx="1" />
+          <rect x="14" y="14" width="7" height="7" rx="1" />
+          <rect x="3" y="14" width="7" height="7" rx="1" />
+        </svg>
+      );
+    case 'organizations':
+      return (
+        <svg
+          className="sidebar-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+          <circle cx="9" cy="7" r="4" />
+          <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+          <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+        </svg>
+      );
+    case 'repositories':
+      return (
+        <svg
+          className="sidebar-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <line x1="6" y1="3" x2="6" y2="15" />
+          <circle cx="18" cy="6" r="3" />
+          <circle cx="6" cy="18" r="3" />
+          <path d="M18 9a9 9 0 0 1-9 9" />
+        </svg>
+      );
+    case 'analysis':
+      return (
+        <svg
+          className="sidebar-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="11" cy="11" r="8" />
+          <path d="m21 21-4.3-4.3" />
+        </svg>
+      );
+    case 'test-generation':
+      return (
+        <svg
+          className="sidebar-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M12 3v4" />
+          <path d="m16.2 7.8 2.8-2.8" />
+          <path d="M18 12h4" />
+          <path d="m7.8 7.8-2.8-2.8" />
+          <path d="M2 12h4" />
+          <path d="M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10Z" />
+          <path d="M12 17v4" />
+        </svg>
+      );
+    case 'test-execution':
+      return (
+        <svg
+          className="sidebar-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <polygon points="6 3 20 12 6 21 6 3" />
+        </svg>
+      );
+    case 'regression':
+      return (
+        <svg
+          className="sidebar-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+          <path d="M3 3v5h5" />
+        </svg>
+      );
+    case 'api-testing':
+      return (
+        <svg
+          className="sidebar-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <polyline points="16 18 22 12 16 6" />
+          <polyline points="8 6 2 12 8 18" />
+        </svg>
+      );
+    case 'e2e-testing':
+      return (
+        <svg
+          className="sidebar-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <rect x="2" y="4" width="20" height="16" rx="2" />
+          <path d="M2 10h20" />
+          <path d="M6 7h.01" />
+          <path d="M10 7h.01" />
+        </svg>
+      );
+    case 'bug-detection':
+      return (
+        <svg
+          className="sidebar-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="m8 2 1.88 1.88" />
+          <path d="M14.12 3.88 16 2" />
+          <rect x="6" y="7" width="12" height="13" rx="6" />
+          <path d="M2 13h4" />
+          <path d="M18 13h4" />
+        </svg>
+      );
+    case 'coverage':
+      return (
+        <svg
+          className="sidebar-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M21 12c.552 0 1.005-.449.95-.998a10 10 0 0 0-8.953-8.951c-.55-.055-.998.398-.998.95v8a1 1 0 0 0 1 1z" />
+          <path d="M21.21 15.89A10 10 0 1 1 8 2.83" />
+        </svg>
+      );
+    case 'test-repair':
+      return (
+        <svg
+          className="sidebar-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+        </svg>
+      );
+    case 'performance':
+      return (
+        <svg
+          className="sidebar-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+        </svg>
+      );
+    case 'security':
+      return (
+        <svg
+          className="sidebar-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+        </svg>
+      );
+    case 'reports':
+    default:
+      return (
+        <svg
+          className="sidebar-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+          <polyline points="14 2 14 8 20 8" />
+          <line x1="8" y1="13" x2="16" y2="13" />
+          <line x1="8" y1="17" x2="13" y2="17" />
+        </svg>
+      );
+  }
+}
+
 const CAPABILITIES = [
   {
     title: 'Intelligent Test Generation',
@@ -154,9 +646,67 @@ function pillClass(variant: 'ok' | 'warn' | 'error' | 'loading'): string {
   return 'status-pill status-pill--loading';
 }
 
+function ModulePlaceholderPage({
+  module,
+  onNavigateHome,
+}: {
+  module: AppModuleDefinition;
+  onNavigateHome: () => void;
+}) {
+  return (
+    <section
+      className="module-page"
+      data-testid={`module-page-${module.id}`}
+      data-module-id={module.id}
+      aria-labelledby={`module-heading-${module.id}`}
+    >
+      <div className="module-page-header">
+        <div className="hero-badge-row">
+          <span className="badge">{module.code}</span>
+          <span className="status-pill status-pill--loading">Planned</span>
+        </div>
+        <h2 id={`module-heading-${module.id}`} className="module-page-title">
+          {module.name}
+        </h2>
+        <p className="module-page-description">{module.description}</p>
+      </div>
+
+      <div className="module-empty-state" data-testid="module-empty-state">
+        <div className="module-empty-icon" aria-hidden="true">
+          <ModuleIcon id={module.id} />
+        </div>
+        <h3 className="feature-card-title">{module.name} workspace is ready</h3>
+        <p className="feature-card-body">
+          This module route is configured in the TesyPilot AI application shell. Upcoming features
+          for {module.name.toLowerCase()} will appear here as they are implemented.
+        </p>
+        <ul className="module-planned-list" aria-label="Planned capabilities">
+          {module.plannedItems.map((item) => (
+            <li key={item} className="module-planned-item">
+              {item}
+            </li>
+          ))}
+        </ul>
+        <a
+          href="/"
+          className="cta-button cta-button--secondary"
+          data-testid="module-back-overview"
+          onClick={(event) => {
+            event.preventDefault();
+            onNavigateHome();
+          }}
+        >
+          Back to Overview
+        </a>
+      </div>
+    </section>
+  );
+}
+
 export function App() {
   const [theme, setTheme] = useState<Theme>(getInitialTheme);
   const [route, setRoute] = useState<RoutePath>(getInitialRoute);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [apiStatus, setApiStatus] = useState<ConnectionState>('loading');
   const [health, setHealth] = useState<ApiHealthPayload | null>(null);
   const [requestError, setRequestError] = useState<string | null>(null);
@@ -169,6 +719,7 @@ export function App() {
 
   const navigate = useCallback((nextRoute: RoutePath) => {
     setRoute(nextRoute);
+    setSidebarOpen(false);
     if (typeof window !== 'undefined' && window.location.pathname !== nextRoute) {
       window.history.pushState({}, '', nextRoute);
     }
@@ -177,6 +728,7 @@ export function App() {
   useEffect(() => {
     const handlePopState = () => {
       setRoute(normalizeRoute(window.location.pathname));
+      setSidebarOpen(false);
     };
     window.addEventListener('popstate', handlePopState);
     return () => {
@@ -186,6 +738,7 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
+    applyThemeTokens(document.documentElement, theme);
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, theme);
     } catch {
@@ -297,18 +850,27 @@ export function App() {
   const isDark = theme === 'dark';
   const db = health?.database;
   const dbState: ConnectionState =
-    apiStatus === 'loading'
-      ? 'loading'
-      : db?.status === 'ok'
-        ? 'connected'
-        : 'unavailable';
+    apiStatus === 'loading' ? 'loading' : db?.status === 'ok' ? 'connected' : 'unavailable';
   const migrationSummary = getMigrationSummary(dbState, db);
+  const activeModule = MODULE_BY_PATH.get(route) ?? null;
 
   return (
     <div className="app-shell" data-testid="app-shell" data-theme={theme}>
       <header className="app-header">
         <div className="app-header-inner">
           <div className="brand-group">
+            <button
+              type="button"
+              className="sidebar-toggle"
+              data-testid="sidebar-toggle"
+              onClick={() => setSidebarOpen((prev) => !prev)}
+              aria-expanded={sidebarOpen}
+              aria-controls="app-sidebar-nav"
+              aria-label={sidebarOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            >
+              <MenuIcon />
+            </button>
+
             <a
               href="/"
               className="brand brand-link"
@@ -398,242 +960,367 @@ export function App() {
         </div>
       </header>
 
-      <main className="app-main">
-        {authNotice && (
-          <div className="auth-alert auth-alert--success" role="status" data-testid="auth-notice">
-            <span>{authNotice}</span>
-            <button
-              type="button"
-              className="auth-inline-toggle"
-              onClick={() => setAuthNotice(null)}
-              aria-label="Dismiss message"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
-
-        {route === '/login' || route === '/register' ? (
-          <AuthPage
-            mode={route === '/login' ? 'login' : 'register'}
-            onModeChange={(nextMode) => {
-              setAuthNotice(null);
-              navigate(nextMode === 'login' ? '/login' : '/register');
-            }}
-            onSuccess={handleAuthSuccess}
-            onNavigateHome={() => navigate('/')}
+      <div className="app-body">
+        {sidebarOpen && (
+          <button
+            type="button"
+            className="sidebar-backdrop"
+            data-testid="sidebar-backdrop"
+            aria-label="Close navigation menu"
+            onClick={() => setSidebarOpen(false)}
           />
-        ) : (
-          <>
-            <section className="hero-card" aria-labelledby="platform-overview">
-              <div className="hero-badge-row">
-                <span className="badge">Quality Engineering Platform</span>
-                <span
-                  className={pillClass(
-                    apiStatus === 'connected'
-                      ? 'ok'
-                      : apiStatus === 'unavailable'
-                        ? 'error'
-                        : 'loading',
-                  )}
-                  data-testid="api-status"
-                >
-                  {apiStatus === 'connected'
-                    ? 'API Connected'
-                    : apiStatus === 'unavailable'
-                      ? 'API Unavailable'
-                      : 'Checking API...'}
-                </span>
-              </div>
-              <h2 id="platform-overview" className="feature-card-title">
-                Autonomous Quality Engineering
-              </h2>
-              <p className="hero-description">
-                Autonomous AI-powered software testing and quality engineering platform.
-              </p>
-
-              <div className="hero-actions" data-testid="account-cta">
-                {sessionLoading ? (
-                  <span className="status-pill status-pill--loading" data-testid="session-status">
-                    Checking session...
-                  </span>
-                ) : currentUser ? (
-                  <div className="signed-in-bar" data-testid="session-status">
-                    <span className="status-pill status-pill--ok">
-                      Signed in as {currentUser.name}
-                    </span>
-                    <button
-                      type="button"
-                      className="refresh-button"
-                      onClick={() => void handleLogout()}
-                      disabled={isLoggingOut}
-                    >
-                      {isLoggingOut ? 'Signing out...' : 'Sign out'}
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    <a
-                      href="/register"
-                      className="cta-button cta-button--primary"
-                      data-testid="hero-register-link"
-                      onClick={(event) => {
-                        event.preventDefault();
-                        setAuthNotice(null);
-                        navigate('/register');
-                      }}
-                    >
-                      Create account
-                    </a>
-                    <a
-                      href="/login"
-                      className="cta-button cta-button--secondary"
-                      data-testid="hero-login-link"
-                      onClick={(event) => {
-                        event.preventDefault();
-                        setAuthNotice(null);
-                        navigate('/login');
-                      }}
-                    >
-                      Sign in
-                    </a>
-                  </>
-                )}
-              </div>
-            </section>
-
-            <section
-              className="status-section"
-              aria-labelledby="system-status-heading"
-              data-testid="system-status"
-            >
-              <div className="status-section-header">
-                <div>
-                  <h2 id="system-status-heading" className="feature-card-title">
-                    System Status
-                  </h2>
-                  <p className="feature-card-body">
-                    Live connectivity and schema migration state reported by the backend API.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  className="refresh-button"
-                  data-testid="refresh-status"
-                  onClick={() => void fetchHealth()}
-                  disabled={isRefreshing}
-                >
-                  {isRefreshing ? 'Refreshing...' : 'Refresh Status'}
-                </button>
-              </div>
-
-              <div className="status-grid">
-                <article className="status-card" data-testid="database-status-card">
-                  <div className="status-card-header">
-                    <h3 className="feature-card-title">PostgreSQL Database</h3>
-                    <span
-                      className={pillClass(
-                        dbState === 'connected'
-                          ? 'ok'
-                          : dbState === 'unavailable'
-                            ? 'error'
-                            : 'loading',
-                      )}
-                      data-testid="database-status"
-                    >
-                      {dbState === 'connected'
-                        ? 'Connected'
-                        : dbState === 'unavailable'
-                          ? 'Unavailable'
-                          : 'Checking...'}
-                    </span>
-                  </div>
-                  <dl className="status-meta">
-                    <div className="status-meta-row">
-                      <dt>Database</dt>
-                      <dd data-testid="database-name">{db?.database ?? '—'}</dd>
-                    </div>
-                    <div className="status-meta-row">
-                      <dt>Server Version</dt>
-                      <dd data-testid="database-version">{db?.serverVersion ?? '—'}</dd>
-                    </div>
-                    <div className="status-meta-row">
-                      <dt>Latency</dt>
-                      <dd data-testid="database-latency">
-                        {typeof db?.latencyMs === 'number' ? `${db.latencyMs} ms` : '—'}
-                      </dd>
-                    </div>
-                    <div className="status-meta-row">
-                      <dt>Environment</dt>
-                      <dd data-testid="api-env">{health?.env ?? '—'}</dd>
-                    </div>
-                  </dl>
-                  {(db?.error || requestError) && (
-                    <p className="status-error-text" data-testid="database-error">
-                      {db?.error ?? requestError}
-                    </p>
-                  )}
-                </article>
-
-                <article className="status-card" data-testid="migrations-status-card">
-                  <div className="status-card-header">
-                    <h3 className="feature-card-title">Schema Migrations</h3>
-                    <span
-                      className={pillClass(migrationSummary.variant)}
-                      data-testid="migrations-status"
-                    >
-                      {migrationSummary.label}
-                    </span>
-                  </div>
-                  <dl className="status-meta">
-                    <div className="status-meta-row">
-                      <dt>Tracking Table</dt>
-                      <dd data-testid="migrations-table">{db?.migrations?.table ?? '—'}</dd>
-                    </div>
-                    <div className="status-meta-row">
-                      <dt>Applied</dt>
-                      <dd data-testid="migrations-applied-count">
-                        {typeof db?.migrations?.appliedCount === 'number'
-                          ? db.migrations.appliedCount
-                          : '—'}
-                      </dd>
-                    </div>
-                    <div className="status-meta-row">
-                      <dt>Pending</dt>
-                      <dd data-testid="migrations-pending-count">
-                        {typeof db?.migrations?.pendingCount === 'number'
-                          ? db.migrations.pendingCount
-                          : '—'}
-                      </dd>
-                    </div>
-                    <div className="status-meta-row">
-                      <dt>Latest Migration</dt>
-                      <dd data-testid="migrations-latest">
-                        {db?.migrations ? (db.migrations.latest ?? 'None applied yet') : '—'}
-                      </dd>
-                    </div>
-                  </dl>
-                </article>
-              </div>
-
-              {health?.timestamp && (
-                <p className="status-timestamp" data-testid="status-timestamp">
-                  Last checked: {health.timestamp}
-                </p>
-              )}
-            </section>
-
-            <section className="feature-grid" aria-label="Platform capabilities">
-              {CAPABILITIES.map((cap) => (
-                <article key={cap.title} className="feature-card">
-                  <h3 className="feature-card-title">{cap.title}</h3>
-                  <p className="feature-card-body">{cap.description}</p>
-                </article>
-              ))}
-            </section>
-          </>
         )}
-      </main>
+
+        <aside
+          id="app-sidebar-nav"
+          className={sidebarOpen ? 'app-sidebar app-sidebar--open' : 'app-sidebar'}
+          data-testid="app-sidebar"
+          aria-label="Module navigation"
+        >
+          <div className="sidebar-scroll">
+            <div className="sidebar-section">
+              <p className="sidebar-section-label">Platform</p>
+              <a
+                href="/"
+                className={route === '/' ? 'sidebar-link sidebar-link--active' : 'sidebar-link'}
+                data-testid="sidebar-link-overview"
+                aria-current={route === '/' ? 'page' : undefined}
+                onClick={(event) => {
+                  event.preventDefault();
+                  navigate('/');
+                }}
+              >
+                <ModuleIcon id="overview" />
+                <span>Overview</span>
+              </a>
+              {APP_MODULES.filter((mod) => mod.section === 'Platform').map((mod) => {
+                const isActive = route === mod.path;
+                return (
+                  <a
+                    key={mod.id}
+                    href={mod.path}
+                    className={isActive ? 'sidebar-link sidebar-link--active' : 'sidebar-link'}
+                    data-testid={`sidebar-link-${mod.id}`}
+                    aria-current={isActive ? 'page' : undefined}
+                    onClick={(event) => {
+                      event.preventDefault();
+                      navigate(mod.path);
+                    }}
+                  >
+                    <ModuleIcon id={mod.id} />
+                    <span>{mod.name}</span>
+                  </a>
+                );
+              })}
+            </div>
+
+            {SIDEBAR_SECTIONS.filter((section) => section !== 'Platform').map((section) => (
+              <div key={section} className="sidebar-section">
+                <p className="sidebar-section-label">{section}</p>
+                {APP_MODULES.filter((mod) => mod.section === section).map((mod) => {
+                  const isActive = route === mod.path;
+                  return (
+                    <a
+                      key={mod.id}
+                      href={mod.path}
+                      className={isActive ? 'sidebar-link sidebar-link--active' : 'sidebar-link'}
+                      data-testid={`sidebar-link-${mod.id}`}
+                      aria-current={isActive ? 'page' : undefined}
+                      onClick={(event) => {
+                        event.preventDefault();
+                        navigate(mod.path);
+                      }}
+                    >
+                      <ModuleIcon id={mod.id} />
+                      <span>{mod.name}</span>
+                    </a>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+        </aside>
+
+        <main className="app-main" data-testid="app-content">
+          {authNotice && (
+            <div className="auth-alert auth-alert--success" role="status" data-testid="auth-notice">
+              <span>{authNotice}</span>
+              <button
+                type="button"
+                className="auth-inline-toggle"
+                onClick={() => setAuthNotice(null)}
+                aria-label="Dismiss message"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {route === '/login' || route === '/register' ? (
+            <AuthPage
+              mode={route === '/login' ? 'login' : 'register'}
+              onModeChange={(nextMode) => {
+                setAuthNotice(null);
+                navigate(nextMode === 'login' ? '/login' : '/register');
+              }}
+              onSuccess={handleAuthSuccess}
+              onNavigateHome={() => navigate('/')}
+            />
+          ) : activeModule ? (
+            <ModulePlaceholderPage module={activeModule} onNavigateHome={() => navigate('/')} />
+          ) : (
+            <>
+              <section className="hero-card" aria-labelledby="platform-overview">
+                <div className="hero-badge-row">
+                  <span className="badge">Quality Engineering Platform</span>
+                  <span
+                    className={pillClass(
+                      apiStatus === 'connected'
+                        ? 'ok'
+                        : apiStatus === 'unavailable'
+                          ? 'error'
+                          : 'loading',
+                    )}
+                    data-testid="api-status"
+                  >
+                    {apiStatus === 'connected'
+                      ? 'API Connected'
+                      : apiStatus === 'unavailable'
+                        ? 'API Unavailable'
+                        : 'Checking API...'}
+                  </span>
+                </div>
+                <h2 id="platform-overview" className="feature-card-title">
+                  Autonomous Quality Engineering
+                </h2>
+                <p className="hero-description">
+                  Autonomous AI-powered software testing and quality engineering platform.
+                </p>
+
+                <div className="hero-actions" data-testid="account-cta">
+                  {sessionLoading ? (
+                    <span className="status-pill status-pill--loading" data-testid="session-status">
+                      Checking session...
+                    </span>
+                  ) : currentUser ? (
+                    <div className="signed-in-bar" data-testid="session-status">
+                      <span className="status-pill status-pill--ok">
+                        Signed in as {currentUser.name}
+                      </span>
+                      <button
+                        type="button"
+                        className="refresh-button"
+                        onClick={() => void handleLogout()}
+                        disabled={isLoggingOut}
+                      >
+                        {isLoggingOut ? 'Signing out...' : 'Sign out'}
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <a
+                        href="/register"
+                        className="cta-button cta-button--primary"
+                        data-testid="hero-register-link"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          setAuthNotice(null);
+                          navigate('/register');
+                        }}
+                      >
+                        Create account
+                      </a>
+                      <a
+                        href="/login"
+                        className="cta-button cta-button--secondary"
+                        data-testid="hero-login-link"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          setAuthNotice(null);
+                          navigate('/login');
+                        }}
+                      >
+                        Sign in
+                      </a>
+                    </>
+                  )}
+                </div>
+              </section>
+
+              <section
+                className="status-section"
+                aria-labelledby="system-status-heading"
+                data-testid="system-status"
+              >
+                <div className="status-section-header">
+                  <div>
+                    <h2 id="system-status-heading" className="feature-card-title">
+                      System Status
+                    </h2>
+                    <p className="feature-card-body">
+                      Live connectivity and schema migration state reported by the backend API.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="refresh-button"
+                    data-testid="refresh-status"
+                    onClick={() => void fetchHealth()}
+                    disabled={isRefreshing}
+                  >
+                    {isRefreshing ? 'Refreshing...' : 'Refresh Status'}
+                  </button>
+                </div>
+
+                <div className="status-grid">
+                  <article className="status-card" data-testid="database-status-card">
+                    <div className="status-card-header">
+                      <h3 className="feature-card-title">PostgreSQL Database</h3>
+                      <span
+                        className={pillClass(
+                          dbState === 'connected'
+                            ? 'ok'
+                            : dbState === 'unavailable'
+                              ? 'error'
+                              : 'loading',
+                        )}
+                        data-testid="database-status"
+                      >
+                        {dbState === 'connected'
+                          ? 'Connected'
+                          : dbState === 'unavailable'
+                            ? 'Unavailable'
+                            : 'Checking...'}
+                      </span>
+                    </div>
+                    <dl className="status-meta">
+                      <div className="status-meta-row">
+                        <dt>Database</dt>
+                        <dd data-testid="database-name">{db?.database ?? '—'}</dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Server Version</dt>
+                        <dd data-testid="database-version">{db?.serverVersion ?? '—'}</dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Latency</dt>
+                        <dd data-testid="database-latency">
+                          {typeof db?.latencyMs === 'number' ? `${db.latencyMs} ms` : '—'}
+                        </dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Environment</dt>
+                        <dd data-testid="api-env">{health?.env ?? '—'}</dd>
+                      </div>
+                    </dl>
+                    {(db?.error || requestError) && (
+                      <p className="status-error-text" data-testid="database-error">
+                        {db?.error ?? requestError}
+                      </p>
+                    )}
+                  </article>
+
+                  <article className="status-card" data-testid="migrations-status-card">
+                    <div className="status-card-header">
+                      <h3 className="feature-card-title">Schema Migrations</h3>
+                      <span
+                        className={pillClass(migrationSummary.variant)}
+                        data-testid="migrations-status"
+                      >
+                        {migrationSummary.label}
+                      </span>
+                    </div>
+                    <dl className="status-meta">
+                      <div className="status-meta-row">
+                        <dt>Tracking Table</dt>
+                        <dd data-testid="migrations-table">{db?.migrations?.table ?? '—'}</dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Applied</dt>
+                        <dd data-testid="migrations-applied-count">
+                          {typeof db?.migrations?.appliedCount === 'number'
+                            ? db.migrations.appliedCount
+                            : '—'}
+                        </dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Pending</dt>
+                        <dd data-testid="migrations-pending-count">
+                          {typeof db?.migrations?.pendingCount === 'number'
+                            ? db.migrations.pendingCount
+                            : '—'}
+                        </dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Latest Migration</dt>
+                        <dd data-testid="migrations-latest">
+                          {db?.migrations ? (db.migrations.latest ?? 'None applied yet') : '—'}
+                        </dd>
+                      </div>
+                    </dl>
+                  </article>
+                </div>
+
+                {health?.timestamp && (
+                  <p className="status-timestamp" data-testid="status-timestamp">
+                    Last checked: {health.timestamp}
+                  </p>
+                )}
+              </section>
+
+              <section className="feature-grid" aria-label="Platform capabilities">
+                {CAPABILITIES.map((cap) => (
+                  <article key={cap.title} className="feature-card">
+                    <h3 className="feature-card-title">{cap.title}</h3>
+                    <p className="feature-card-body">{cap.description}</p>
+                  </article>
+                ))}
+              </section>
+
+              <section
+                className="status-section"
+                aria-labelledby="platform-modules-heading"
+                data-testid="module-directory"
+              >
+                <div className="status-section-header">
+                  <div>
+                    <h2 id="platform-modules-heading" className="feature-card-title">
+                      Platform Modules
+                    </h2>
+                    <p className="feature-card-body">
+                      Jump directly into any workspace module from the sidebar or directory below.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="module-grid">
+                  {APP_MODULES.map((mod) => (
+                    <a
+                      key={mod.id}
+                      href={mod.path}
+                      className="module-card"
+                      data-testid={`module-card-${mod.id}`}
+                      onClick={(event) => {
+                        event.preventDefault();
+                        navigate(mod.path);
+                      }}
+                    >
+                      <div className="module-card-top">
+                        <span className="badge">{mod.code}</span>
+                        <span className="module-card-icon" aria-hidden="true">
+                          <ModuleIcon id={mod.id} />
+                        </span>
+                      </div>
+                      <h3 className="feature-card-title">{mod.name}</h3>
+                      <p className="feature-card-body">{mod.description}</p>
+                    </a>
+                  ))}
+                </div>
+              </section>
+            </>
+          )}
+        </main>
+      </div>
     </div>
   );
 }

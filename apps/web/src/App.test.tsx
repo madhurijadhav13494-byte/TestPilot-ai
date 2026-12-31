@@ -1,5 +1,6 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { App } from './App';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { APP_MODULES, App } from './App';
+import { themeToCssVariables, tokens } from './theme/tokens';
 
 function createStorageMock(): Storage {
   const store = new Map<string, string>();
@@ -114,6 +115,7 @@ describe('App', () => {
     });
     window.history.replaceState({}, '', '/');
     document.documentElement.removeAttribute('data-theme');
+    document.documentElement.removeAttribute('style');
     vi.restoreAllMocks();
   });
 
@@ -123,6 +125,8 @@ describe('App', () => {
     render(<App />);
     const shell = screen.getByTestId('app-shell');
     expect(shell).toBeInTheDocument();
+    expect(screen.getByTestId('app-sidebar')).toBeInTheDocument();
+    expect(screen.getByTestId('app-content')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'TesyPilot AI' })).toBeInTheDocument();
     expect(
       screen.getByText('Autonomous AI-powered software testing and quality engineering platform.'),
@@ -252,6 +256,108 @@ describe('App', () => {
       expect(screen.getByTestId('login-page')).toBeInTheDocument();
       expect(screen.queryByTestId('header-user-menu')).not.toBeInTheDocument();
     });
+  });
+
+  it('renders sidebar links and routes to an empty page for every module', async () => {
+    mockFetchByUrl({});
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByTestId('api-status')).toHaveTextContent('API Connected');
+    });
+
+    expect(screen.getByTestId('module-directory')).toBeInTheDocument();
+    expect(screen.getByTestId('sidebar-link-overview')).toHaveAttribute('aria-current', 'page');
+
+    for (const mod of APP_MODULES) {
+      const sidebarLink = screen.getByTestId(`sidebar-link-${mod.id}`);
+      expect(sidebarLink).toHaveAttribute('href', mod.path);
+      fireEvent.click(sidebarLink);
+
+      expect(window.location.pathname).toBe(mod.path);
+      expect(sidebarLink).toHaveAttribute('aria-current', 'page');
+      const modulePage = screen.getByTestId(`module-page-${mod.id}`);
+      expect(modulePage).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: mod.name })).toBeInTheDocument();
+      expect(screen.getByTestId('module-empty-state')).toBeInTheDocument();
+    }
+
+    fireEvent.click(screen.getByTestId('module-back-overview'));
+    expect(window.location.pathname).toBe('/');
+    expect(screen.getByTestId('system-status')).toBeInTheDocument();
+  });
+
+  it('supports direct module route load, module directory cards, and popstate navigation', async () => {
+    window.history.replaceState({}, '', '/repositories');
+    mockFetchByUrl({});
+
+    render(<App />);
+    expect(screen.getByTestId('module-page-repositories')).toBeInTheDocument();
+    expect(screen.getByTestId('sidebar-link-repositories')).toHaveAttribute('aria-current', 'page');
+
+    act(() => {
+      window.history.pushState({}, '', '/');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('api-status')).toHaveTextContent('API Connected');
+    });
+
+    expect(screen.getByTestId('module-directory')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('module-card-test-generation'));
+    expect(window.location.pathname).toBe('/test-generation');
+    expect(screen.getByTestId('module-page-test-generation')).toBeInTheDocument();
+  });
+
+  it('toggles mobile sidebar drawer open and closed', async () => {
+    mockFetchByUrl({});
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByTestId('api-status')).toHaveTextContent('API Connected');
+    });
+
+    const toggle = screen.getByTestId('sidebar-toggle');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('sidebar-backdrop')).not.toBeInTheDocument();
+
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('sidebar-backdrop')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId('sidebar-backdrop'));
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('applies deep slate + teal design tokens, fonts, 8px radius, and spacing scale', async () => {
+    expect(tokens.palette.slate[900]).toBe('#0f172a');
+    expect(tokens.palette.teal[600]).toBe('#0d9488');
+    expect(tokens.typography.fontFamily.sans).toContain('Inter');
+    expect(tokens.typography.fontFamily.mono).toContain('JetBrains Mono');
+    expect(tokens.radius.base).toBe('8px');
+    expect(tokens.radius.md).toBe('8px');
+    expect(tokens.spacing[2]).toBe('8px');
+    expect(tokens.spacing[4]).toBe('16px');
+    expect(themeToCssVariables('light')['--accent-primary']).toBe('#0d9488');
+    expect(themeToCssVariables('dark')['--accent-primary']).toBe('#14b8a6');
+
+    mockFetchByUrl({});
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByTestId('api-status')).toHaveTextContent('API Connected');
+    });
+
+    expect(document.documentElement.style.getPropertyValue('--accent-primary')).toBe('#0d9488');
+    expect(document.documentElement.style.getPropertyValue('--radius-base')).toBe('8px');
+    expect(document.documentElement.style.getPropertyValue('--font-sans')).toContain('Inter');
+    expect(document.documentElement.style.getPropertyValue('--font-mono')).toContain(
+      'JetBrains Mono',
+    );
+
+    fireEvent.click(screen.getByTestId('theme-toggle'));
+    expect(document.documentElement.style.getPropertyValue('--accent-primary')).toBe('#14b8a6');
+    expect(document.documentElement.style.getPropertyValue('--bg-primary')).toBe('#020617');
   });
 
   it('toggles between light and dark themes and persists preference', async () => {

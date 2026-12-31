@@ -26,6 +26,49 @@ test.describe('TesyPilot AI platform smoke', () => {
     await expect(page.getByTestId('migrations-status')).toHaveText('Up to date');
   });
 
+  test('navigates between module empty pages through the sidebar layout shell', async ({
+    page,
+  }) => {
+    await page.goto('/');
+
+    const sidebar = page.getByTestId('app-sidebar');
+    await expect(sidebar).toBeVisible();
+    await expect(page.getByTestId('app-content')).toBeVisible();
+    await expect(page.getByTestId('module-directory')).toBeVisible();
+
+    const appliedTokens = await page.evaluate(() => ({
+      radiusBase: document.documentElement.style.getPropertyValue('--radius-base'),
+      fontSans: document.documentElement.style.getPropertyValue('--font-sans'),
+      fontMono: document.documentElement.style.getPropertyValue('--font-mono'),
+      accentPrimary: document.documentElement.style.getPropertyValue('--accent-primary'),
+    }));
+    expect(appliedTokens.radiusBase).toBe('8px');
+    expect(appliedTokens.fontSans).toContain('Inter');
+    expect(appliedTokens.fontMono).toContain('JetBrains Mono');
+    expect(appliedTokens.accentPrimary.length).toBeGreaterThan(0);
+
+    await page.getByTestId('sidebar-link-repositories').click();
+    await expect(page).toHaveURL(/\/repositories$/);
+    await expect(page.getByTestId('module-page-repositories')).toBeVisible();
+    await expect(
+      page.getByTestId('module-page-repositories').getByRole('heading', { name: 'Repositories' }),
+    ).toBeVisible();
+    await expect(page.getByTestId('module-empty-state')).toBeVisible();
+
+    await page.getByTestId('sidebar-link-test-generation').click();
+    await expect(page).toHaveURL(/\/test-generation$/);
+    await expect(page.getByTestId('module-page-test-generation')).toBeVisible();
+    await expect(
+      page
+        .getByTestId('module-page-test-generation')
+        .getByRole('heading', { name: 'Test Generation' }),
+    ).toBeVisible();
+
+    await page.getByTestId('module-back-overview').click();
+    await expect(page).toHaveURL(/\/$/);
+    await expect(page.getByTestId('system-status')).toBeVisible();
+  });
+
   test('supports user registration, session persistence, logout, and login from home links', async ({
     page,
   }) => {

@@ -179,13 +179,36 @@ if [[ "${final_logout_code}" != "204" ]]; then
   exit 1
 fi
 
-echo "Checking SPA auth routes at ${WEB_URL}/login and ${WEB_URL}/register..."
-for route in /login /register; do
-  route_code="$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "${WEB_URL%/}${route}")"
+echo "Checking SPA routes at ${WEB_URL}..."
+for route in \
+  /login \
+  /register \
+  /dashboard \
+  /organizations \
+  /repositories \
+  /analysis \
+  /test-generation \
+  /test-execution \
+  /bug-detection \
+  /regression \
+  /api-testing \
+  /e2e-testing \
+  /coverage \
+  /test-repair \
+  /performance \
+  /security \
+  /reports; do
+  route_resp="$(curl -sS --max-time 10 -w $'\n%{http_code}' "${WEB_URL%/}${route}")"
+  route_code="$(echo "${route_resp}" | tail -n 1)"
+  route_body="$(echo "${route_resp}" | sed '$d')"
   if [[ "${route_code}" != "200" ]]; then
     echo "FAIL: expected 200 from ${route}, got ${route_code}" >&2
     exit 1
   fi
+  echo "${route_body}" | grep -q 'TesyPilot AI' || {
+    echo "FAIL: route ${route} HTML missing 'TesyPilot AI'" >&2
+    exit 1
+  }
 done
 
 echo "Checking web root at ${WEB_URL}/..."
