@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { DatabaseService } from '../common/database';
 import { assertValidOrganizationId } from '../common/rbac';
@@ -11,6 +12,7 @@ import type {
   ExecutionTestCaseResult,
 } from '../execution/execution.types';
 import { OrganizationsService } from '../organizations';
+import { NotificationsService } from '../reports/notifications';
 import { detectDependencyVulnerabilities } from './dependencies';
 import {
   listIssuesQuerySchema,
@@ -107,6 +109,7 @@ export class IssuesService {
   constructor(
     private readonly database: DatabaseService,
     private readonly organizationsService: OrganizationsService,
+    @Optional() private readonly notificationsService?: NotificationsService,
   ) {}
 
   async runFailureAnalysis(
@@ -224,7 +227,24 @@ export class IssuesService {
         ],
       );
       if (insertRes.rows[0]) {
-        persisted.push(mapIssueRow(insertRes.rows[0]));
+        const mapped = mapIssueRow(insertRes.rows[0]);
+        persisted.push(mapped);
+        if (this.notificationsService && mapped.severity === 'critical') {
+          try {
+            await this.notificationsService.notifyCriticalIssue({
+              organizationId: mapped.organizationId,
+              repositoryId: mapped.repositoryId,
+              executionId: mapped.executionId,
+              issueId: mapped.id,
+              title: mapped.title,
+              category: mapped.category,
+              filePath: mapped.filePath,
+              remediation: mapped.remediation,
+            });
+          } catch {
+            // Do not fail failure analysis if notification dispatch errors
+          }
+        }
       }
     }
 

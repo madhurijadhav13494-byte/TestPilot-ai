@@ -104,6 +104,7 @@ interface TestExecutionRow {
   triggered_by: string | null;
   branch: string;
   commit_sha: string | null;
+  pr_number?: number | null;
   language: string;
   framework: string;
   environment: string;
@@ -153,6 +154,7 @@ function toExecutionResponse(row: TestExecutionRow): TestExecutionResponse {
     triggeredBy: row.triggered_by,
     branch: row.branch,
     commitSha: row.commit_sha,
+    prNumber: row.pr_number ?? null,
     language: row.language,
     framework: row.framework,
     environment: row.environment as ExecutionEnvironmentId,
@@ -355,13 +357,13 @@ export class ExecutionService implements OnModuleInit {
          organization_id, repository_id, analysis_id, generation_id, worker_job_id,
          triggered_by, branch, commit_sha, language, framework, environment, dockerfile_path,
          status, test_targets, command, resource_limits, network_policy, timeout_ms,
-         summary, logs
+         summary, logs, pr_number
        )
        VALUES (
          $1, $2, $3, $4, $5,
          $6, $7, $8, $9, $10, $11, $12,
          'queued', $13::jsonb, $14::jsonb, $15::jsonb, $16, $17,
-         $18::jsonb, $19::jsonb
+         $18::jsonb, $19::jsonb, $20
        )
        RETURNING *`,
       [
@@ -384,6 +386,7 @@ export class ExecutionService implements OnModuleInit {
         workerJob.timeoutMs,
         JSON.stringify(initialSummary),
         JSON.stringify([`Queued execution in ${spec.displayName} (${spec.dockerfilePath})`]),
+        input.prNumber ?? null,
       ],
     );
 

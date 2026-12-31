@@ -239,6 +239,10 @@ echo "${db_body}" | grep -q '0012_performance_and_security.sql' || {
   echo "FAIL: performance and security migration not applied: ${db_body}" >&2
   exit 1
 }
+echo "${db_body}" | grep -q '0013_reports_and_notifications.sql' || {
+  echo "FAIL: reports and notifications migration not applied: ${db_body}" >&2
+  exit 1
+}
 
 echo "Checking web health at ${WEB_URL}/health..."
 web_health="$(curl -fsS --max-time 10 "${WEB_URL%/}/health")"
@@ -1313,6 +1317,140 @@ foreign_dash_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w
 if [[ "${foreign_dash_code}" != "404" ]]; then
   rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
   echo "FAIL: expected 404 for outsider dashboard access, got ${foreign_dash_code}" >&2
+  exit 1
+fi
+
+# TEA-21: Reports and Notifications (Stories 9.1-9.3) + cross-org isolation
+report_pdf_file="$(mktemp)"
+report_pdf_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o "${report_pdf_file}" -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/executions/${exec_id}/report?format=pdf")"
+if [[ "${report_pdf_code}" != "200" ]]; then
+  rm -f "${report_pdf_file}" "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 200 from PDF report export, got ${report_pdf_code}" >&2
+  exit 1
+fi
+head -c 8 "${report_pdf_file}" | grep -q '^%PDF-1.4' || {
+  rm -f "${report_pdf_file}" "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: PDF report export missing %PDF-1.4 header" >&2
+  exit 1
+}
+rm -f "${report_pdf_file}"
+
+report_json_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/executions/${exec_id}/report?format=json")"
+echo "${report_json_body}" | grep -q "${exec_id}" || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: JSON report export missing execution id ${exec_id}: ${report_json_body}" >&2
+  exit 1
+}
+echo "${report_json_body}" | grep -q '"testResults":' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: JSON report export missing testResults: ${report_json_body}" >&2
+  exit 1
+}
+
+report_csv_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/executions/${exec_id}/report?format=csv")"
+echo "${report_csv_body}" | grep -q 'record_type,execution_id' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: CSV report export missing header row: ${report_csv_body}" >&2
+  exit 1
+}
+echo "${report_csv_body}" | grep -q 'test_smoke' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: CSV report export missing test_smoke row: ${report_csv_body}" >&2
+  exit 1
+}
+
+foreign_report_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/executions/${exec_id}/report?format=pdf")"
+if [[ "${foreign_report_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider report export access, got ${foreign_report_code}" >&2
+  exit 1
+fi
+
+history_search_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/execution-history?q=smoke")"
+echo "${history_search_body}" | grep -q "${exec_id}" || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: execution history search missing ${exec_id}: ${history_search_body}" >&2
+  exit 1
+}
+foreign_history_search_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/execution-history")"
+if [[ "${foreign_history_search_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider execution history search, got ${foreign_history_search_code}" >&2
+  exit 1
+fi
+
+notif_list_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/notifications")"
+echo "${notif_list_body}" | grep -q '"execution_failed"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: notifications log missing execution_failed notification: ${notif_list_body}" >&2
+  exit 1
+}
+
+non_admin_notif_settings_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_2}" -o /dev/null -w '%{http_code}' \
+  -X PUT -H 'Content-Type: application/json' \
+  -d '{"emailOnFailedTests":false}' \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/notification-settings")"
+if [[ "${non_admin_notif_settings_code}" != "403" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 403 for non-admin notification settings update, got ${non_admin_notif_settings_code}" >&2
+  exit 1
+fi
+
+notif_settings_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  -X PUT -H 'Content-Type: application/json' \
+  -d '{"emailOnFailedTests":true,"emailOnCriticalIssues":true,"prSummaries":true,"weeklyReport":true}' \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/notification-settings")"
+echo "${notif_settings_body}" | grep -q '"weeklyReport":true' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: notification settings update missing weeklyReport:true: ${notif_settings_body}" >&2
+  exit 1
+}
+
+pr_summary_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"prNumber":77}' \
+  "${WEB_URL%/}/api/v1/executions/${exec_id}/pr-summary")"
+pr_summary_code="$(echo "${pr_summary_resp}" | tail -n 1)"
+pr_summary_body="$(echo "${pr_summary_resp}" | sed '$d')"
+if [[ "${pr_summary_code}" != "201" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 201 from PR summary endpoint, got ${pr_summary_code}: ${pr_summary_body}" >&2
+  exit 1
+fi
+echo "${pr_summary_body}" | grep -q 'PR #77' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: PR summary response missing PR #77: ${pr_summary_body}" >&2
+  exit 1
+}
+
+weekly_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"notify":true}' \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/quality-report/weekly")"
+weekly_code="$(echo "${weekly_resp}" | tail -n 1)"
+weekly_body="$(echo "${weekly_resp}" | sed '$d')"
+if [[ "${weekly_code}" != "201" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 201 generating weekly quality report, got ${weekly_code}: ${weekly_body}" >&2
+  exit 1
+fi
+echo "${weekly_body}" | grep -q '"totalExecutions":' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: weekly quality report missing totalExecutions: ${weekly_body}" >&2
+  exit 1
+}
+foreign_weekly_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/quality-report/weekly")"
+if [[ "${foreign_weekly_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider weekly quality report access, got ${foreign_weekly_code}" >&2
   exit 1
 fi
 

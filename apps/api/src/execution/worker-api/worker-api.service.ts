@@ -1,6 +1,7 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { DatabaseService } from '../../common/database';
 import { assertValidOrganizationId } from '../../common/rbac';
+import { NotificationsService } from '../../reports/notifications';
 import {
   ExecutionArtifactsService,
   type ExecutionArtifactResponse,
@@ -31,6 +32,7 @@ interface TestExecutionRow {
   triggered_by: string | null;
   branch: string;
   commit_sha: string | null;
+  pr_number?: number | null;
   language: string;
   framework: string;
   environment: string;
@@ -85,6 +87,7 @@ function toExecutionResponse(row: TestExecutionRow): TestExecutionResponse {
     triggeredBy: row.triggered_by,
     branch: row.branch,
     commitSha: row.commit_sha,
+    prNumber: row.pr_number ?? null,
     language: row.language,
     framework: row.framework,
     environment: row.environment as ExecutionEnvironmentId,
@@ -142,6 +145,7 @@ export class WorkerApiService {
   constructor(
     private readonly database: DatabaseService,
     private readonly artifactsService: ExecutionArtifactsService,
+    @Optional() private readonly notificationsService?: NotificationsService,
   ) {}
 
   async submitExecutionResults(
@@ -381,6 +385,48 @@ export class WorkerApiService {
         artifactsCount: storedArtifacts.length,
       },
     });
+
+    if (this.notificationsService && isTerminal) {
+      if (input.status === 'failed' || input.status === 'timeout') {
+        try {
+          await this.notificationsService.notifyExecutionFailed({
+            organizationId: updatedRow.organization_id,
+            repositoryId: updatedRow.repository_id,
+            executionId: updatedRow.id,
+            branch: updatedRow.branch,
+            status: input.status,
+            framework: updatedRow.framework,
+            passed: computedSummary.passed,
+            failed: computedSummary.failed,
+            total: computedSummary.total,
+            error: input.error ?? null,
+          });
+        } catch {
+          // Do not fail worker results ingestion if notification dispatch errors
+        }
+      }
+      if (updatedRow.pr_number) {
+        try {
+          await this.notificationsService.postPrSummaryForExecution({
+            organizationId: updatedRow.organization_id,
+            repositoryId: updatedRow.repository_id,
+            executionId: updatedRow.id,
+            prNumber: updatedRow.pr_number,
+            headSha: updatedRow.commit_sha ?? 'HEAD',
+            branch: updatedRow.branch,
+            status: input.status,
+            passed: computedSummary.passed,
+            failed: computedSummary.failed,
+            skipped: computedSummary.skipped,
+            total: computedSummary.total,
+            durationMs: computedSummary.durationMs,
+            coveragePercent: computedSummary.coveragePercent,
+          });
+        } catch {
+          // Do not fail worker results ingestion if PR summary dispatch errors
+        }
+      }
+    }
 
     return {
       execution: toExecutionResponse(updatedRow),

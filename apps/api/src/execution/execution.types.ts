@@ -94,6 +94,7 @@ export interface TestExecutionResponse {
   triggeredBy: string | null;
   branch: string;
   commitSha: string | null;
+  prNumber?: number | null;
   language: string;
   framework: string;
   environment: ExecutionEnvironmentId;

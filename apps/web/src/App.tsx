@@ -12,6 +12,7 @@ import { OrganizationsPage, OrgMembersPage } from './pages/orgs';
 import { PerformancePage } from './pages/performance';
 import { RegressionPage } from './pages/regression';
 import { RepairPage } from './pages/repair';
+import { ReportsPage } from './pages/reports';
 import { RepositoriesPage, RepositoryEventsPage } from './pages/repos';
 import { SecurityPage } from './pages/security';
 import { applyThemeTokens, type ThemeMode } from './theme/tokens';
@@ -1418,6 +1419,20 @@ export function App() {
             />
           ) : route === '/dashboard' ? (
             <DashboardPage
+              currentUser={currentUser}
+              sessionLoading={sessionLoading}
+              onNavigateLogin={() => {
+                setAuthNotice(null);
+                navigate('/login');
+              }}
+              onNavigateRegister={() => {
+                setAuthNotice(null);
+                navigate('/register');
+              }}
+              onNavigateHome={() => navigate('/')}
+            />
+          ) : route === '/reports' ? (
+            <ReportsPage
               currentUser={currentUser}
               sessionLoading={sessionLoading}
               onNavigateLogin={() => {

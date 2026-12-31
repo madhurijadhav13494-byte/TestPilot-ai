@@ -22,6 +22,7 @@ import { OrganizationsModule } from './organizations';
 import { PerformanceModule } from './performance';
 import { RegressionModule } from './regression';
 import { RepairApprovalModule, RepairModule } from './repair';
+import { ReportsModule } from './reports';
 import { SecurityModule } from './security';
 
 @Module({
@@ -46,6 +47,7 @@ import { SecurityModule } from './security';
     PerformanceModule,
     SecurityModule,
     DashboardModule,
+    ReportsModule,
     RepairApprovalModule,
     RepairModule,
     HealthModule,

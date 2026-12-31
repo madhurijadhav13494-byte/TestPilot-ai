@@ -335,6 +335,18 @@ test.describe('TesyPilot AI platform smoke', () => {
       'data-section-state',
       'filled',
     );
+
+    // Navigate to Reports & Notifications from sidebar and verify history, weekly report, and settings
+    await page.getByTestId('sidebar-link-reports').click();
+    await expect(page).toHaveURL(/\/reports$/);
+    await expect(page.getByTestId('module-page-reports')).toBeVisible();
+    await expect(page.getByTestId('reports-history-section')).toBeVisible();
+    await expect(page.getByTestId('reports-search-input')).toBeVisible();
+    await expect(page.getByTestId('reports-history-table')).toBeVisible();
+    await expect(page.getByTestId('reports-weekly-section')).toBeVisible();
+    await expect(page.getByTestId('generate-weekly-report-button')).toBeVisible();
+    await expect(page.getByTestId('reports-notifications-section')).toBeVisible();
+    await expect(page.getByTestId('notification-settings-form')).toBeVisible();
   });
 
   test('toggles light and dark theme and persists across reloads', async ({ page }) => {

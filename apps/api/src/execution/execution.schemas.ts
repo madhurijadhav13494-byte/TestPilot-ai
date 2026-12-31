@@ -10,6 +10,7 @@ export const createExecutionSchema = z.object({
     .regex(/^[a-zA-Z0-9._/-]+$/, 'Branch name contains invalid characters')
     .default('main'),
   commitSha: z.string().trim().min(1).max(64).optional(),
+  prNumber: z.coerce.number().int().min(1).optional(),
   analysisId: z.string().uuid('analysisId must be a valid UUID').optional(),
   generationId: z.string().uuid('generationId must be a valid UUID').optional(),
   language: z.string().trim().min(1).max(64).optional(),
