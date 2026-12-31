@@ -36,6 +36,8 @@ export function E2ETestingPage({
   const [selectedRunId, setSelectedRunId] = useState('');
   const [routesInput, setRoutesInput] = useState('/, /login, /dashboard');
   const [storiesInput, setStoriesInput] = useState('');
+  const [acceptanceCriteriaInput, setAcceptanceCriteriaInput] = useState('');
+  const [behaviorsInput, setBehaviorsInput] = useState('');
   const [browsers, setBrowsers] = useState<BrowserEngine[]>(['chromium', 'firefox', 'webkit']);
   const [viewports, setViewports] = useState<ViewportPreset[]>(['desktop', 'tablet', 'mobile']);
   const [loading, setLoading] = useState(true);
@@ -166,9 +168,27 @@ export function E2ETestingPage({
         .split('\n')
         .map((s) => s.trim())
         .filter(Boolean);
+      const acceptanceCriteria = acceptanceCriteriaInput
+        .split('\n')
+        .map((c) => c.trim())
+        .filter(Boolean);
+      const behaviors = behaviorsInput
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .map((line) => {
+          const [namePart, routePart, outcomePart] = line.split('|').map((s) => s.trim());
+          return {
+            name: namePart || line,
+            route: routePart || '/',
+            outcome: outcomePart || namePart || line,
+          };
+        });
       const created = await runE2ETests(selectedRepoId, {
         routes,
         userStories,
+        acceptanceCriteria,
+        behaviors,
         browsers,
         viewports,
       });
@@ -328,6 +348,33 @@ export function E2ETestingPage({
           </label>
         </div>
 
+        <div className="status-grid">
+          <label className="auth-field">
+            <span className="auth-label">Acceptance criteria (optional, one per line)</span>
+            <textarea
+              className="auth-input"
+              data-testid="e2e-acceptance-criteria-input"
+              rows={2}
+              value={acceptanceCriteriaInput}
+              onChange={(e) => setAcceptanceCriteriaInput(e.target.value)}
+              placeholder="Submitting the form shows a confirmation message"
+            />
+          </label>
+          <label className="auth-field">
+            <span className="auth-label">
+              Existing behavior (optional, one per line: Name | /route | Expected outcome)
+            </span>
+            <textarea
+              className="auth-input"
+              data-testid="e2e-behaviors-input"
+              rows={2}
+              value={behaviorsInput}
+              onChange={(e) => setBehaviorsInput(e.target.value)}
+              placeholder="Logout redirect | /logout | Redirects to /login"
+            />
+          </label>
+        </div>
+
         <div className="org-action-row">
           <div role="group" aria-label="Browsers" data-testid="e2e-browsers-group">
             {ALL_BROWSERS.map((engine) => (
@@ -399,7 +446,8 @@ export function E2ETestingPage({
                   <div className="status-meta-row" key={entry.browser}>
                     <dt>{entry.browser}</dt>
                     <dd>
-                      {entry.passed}/{entry.total} passed ({entry.durationMs} ms)
+                      {entry.passed}/{entry.total} passed ({entry.durationMs} ms) ·{' '}
+                      {entry.status ?? (entry.failed > 0 ? 'failed' : 'passed')}
                     </dd>
                   </div>
                 ))}
@@ -414,12 +462,30 @@ export function E2ETestingPage({
                       {entry.viewport} ({entry.width}x{entry.height})
                     </dt>
                     <dd>
-                      {entry.passed}/{entry.total} passed
+                      {entry.passed}/{entry.total} passed ·{' '}
+                      {entry.layoutValidated === false ? 'unchecked' : 'layout validated'}
+                      {entry.horizontalOverflow ? ' · overflow detected' : ''}
                     </dd>
                   </div>
                 ))}
               </dl>
             </article>
+          </div>
+
+          <div data-testid="e2e-category-coverage">
+            <h4 className="feature-card-title">Scenario category coverage</h4>
+            <div className="hero-badge-row">
+              {(selectedRun.summary.coveredCategories ?? []).map((cat) => (
+                <span key={cat} className="status-pill status-pill--ok">
+                  {cat}
+                </span>
+              ))}
+              {(selectedRun.summary.missingCategories ?? []).map((cat) => (
+                <span key={cat} className="status-pill status-pill--loading">
+                  missing: {cat}
+                </span>
+              ))}
+            </div>
           </div>
 
           <div data-testid="e2e-scenarios-list">
@@ -428,6 +494,10 @@ export function E2ETestingPage({
               {selectedRun.scenarios.map((sc) => (
                 <li key={sc.id}>
                   <strong>{sc.title}</strong> — {sc.category} ({sc.route}) · {sc.steps.length} step(s)
+                  <details>
+                    <summary>View Playwright code</summary>
+                    <pre>{sc.playwrightCode}</pre>
+                  </details>
                 </li>
               ))}
             </ul>
@@ -441,8 +511,16 @@ export function E2ETestingPage({
                 <dd>{selectedRun.summary.screenshotCount}</dd>
               </div>
               <div className="status-meta-row">
+                <dt>Failure screenshots</dt>
+                <dd>{selectedRun.summary.failureScreenshotCount ?? 0}</dd>
+              </div>
+              <div className="status-meta-row">
                 <dt>Traces</dt>
                 <dd>{selectedRun.summary.traceCount}</dd>
+              </div>
+              <div className="status-meta-row">
+                <dt>Failure traces</dt>
+                <dd>{selectedRun.summary.failureTraceCount ?? 0}</dd>
               </div>
               <div className="status-meta-row">
                 <dt>Console errors</dt>
@@ -453,6 +531,54 @@ export function E2ETestingPage({
                 <dd>{selectedRun.summary.failedRequestCount}</dd>
               </div>
             </dl>
+
+            {(selectedRun.artifacts.failureScreenshots?.length > 0 ||
+              selectedRun.artifacts.failureTraces?.length > 0) && (
+              <div data-testid="e2e-failure-artifacts">
+                <h5 className="feature-card-title">Failure screenshots &amp; traces</h5>
+                <ul>
+                  {(selectedRun.artifacts.failureScreenshots ?? []).map((shot) => (
+                    <li key={shot.id}>
+                      [{shot.browser}/{shot.viewport}] {shot.label}: <code>{shot.storageKey}</code>
+                    </li>
+                  ))}
+                  {(selectedRun.artifacts.failureTraces ?? []).map((trace) => (
+                    <li key={trace.storageKey}>
+                      [{trace.browser}/{trace.viewport}] trace ({trace.durationMs} ms):{' '}
+                      <code>{trace.storageKey}</code>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {selectedRun.artifacts.consoleErrors.length > 0 && (
+              <div data-testid="e2e-console-errors-list">
+                <h5 className="feature-card-title">Console errors</h5>
+                <ul>
+                  {selectedRun.artifacts.consoleErrors.map((err, idx) => (
+                    <li key={`${err.scenarioId}-${idx}`}>
+                      [{err.browser}/{err.viewport}] {err.message}
+                      {err.sourceUrl ? ` (${err.sourceUrl})` : ''}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {selectedRun.artifacts.failedRequests.length > 0 && (
+              <div data-testid="e2e-failed-requests-list">
+                <h5 className="feature-card-title">Failed network requests</h5>
+                <ul>
+                  {selectedRun.artifacts.failedRequests.map((req, idx) => (
+                    <li key={`${req.scenarioId}-${idx}`}>
+                      [{req.browser}/{req.viewport}] {req.method} {req.url} → HTTP {req.statusCode}{' '}
+                      ({req.failureText})
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         </div>
       )}

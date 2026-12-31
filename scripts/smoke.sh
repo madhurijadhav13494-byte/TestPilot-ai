@@ -1066,10 +1066,10 @@ if [[ "${foreign_gen_code}" != "404" ]]; then
   exit 1
 fi
 
-# TEA-18: Browser E2E runs (T094-T097), Coverage (T099-T102), and Repair Assistant (T104-T106)
+# TEA-18 / TEA-24: Browser E2E runs (Stories 12.1-12.2), Coverage (T099-T102), and Repair Assistant (T104-T106)
 e2e_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
   -X POST -H 'Content-Type: application/json' \
-  -d '{"routes":["/","/login","/dashboard"],"browsers":["chromium","firefox"],"viewports":["desktop","mobile"]}' \
+  -d '{"routes":["/","/login","/settings","/buttons","/dashboard"],"userStories":["As a QA engineer I can click action button on /dashboard"],"acceptanceCriteria":["Submitting the settings form displays saved confirmation"],"behaviors":[{"name":"Logout redirect","route":"/logout","outcome":"Redirects to /login"}],"browsers":["chromium","firefox"],"viewports":["desktop","mobile"]}' \
   "${WEB_URL%/}/api/v1/repositories/${repo_id}/e2e-tests")"
 e2e_code="$(echo "${e2e_resp}" | tail -n 1)"
 e2e_body="$(echo "${e2e_resp}" | sed '$d')"
@@ -1078,7 +1078,22 @@ if [[ "${e2e_code}" != "201" ]]; then
   echo "FAIL: expected 201 from e2e-tests, got ${e2e_code}: ${e2e_body}" >&2
   exit 1
 fi
-e2e_run_id="$(echo "${e2e_body}" | sed -n 's/.*"runId":"\([^"]*\)".*/\1/p' | head -n 1)"
+for field in '"playwrightCode":' '"coveredCategories":' '"browserMatrix":' '"responsiveMatrix":' '"layoutValidated":true' '"screenshots":' '"traces":'; do
+  case "${e2e_body}" in
+    *"${field}"*) ;;
+    *)
+      rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+      echo "FAIL: e2e-tests response missing ${field}: ${e2e_body}" >&2
+      exit 1
+      ;;
+  esac
+done
+e2e_run_id="$(printf '%s\n' "${e2e_body}" | sed -n 's/.*"runId":"\([^"]*\)".*/\1/p')"
+if [[ -z "${e2e_run_id}" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: e2e-tests response missing runId" >&2
+  exit 1
+fi
 e2e_get_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' \
   "${WEB_URL%/}/api/v1/e2e-runs/${e2e_run_id}")"
 if [[ "${e2e_get_code}" != "200" ]]; then
@@ -1086,11 +1101,49 @@ if [[ "${e2e_get_code}" != "200" ]]; then
   echo "FAIL: expected 200 getting e2e run ${e2e_run_id}, got ${e2e_get_code}" >&2
   exit 1
 fi
+e2e_artifacts_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/e2e-runs/${e2e_run_id}/artifacts")"
+case "${e2e_artifacts_body}" in
+  *'"responsiveMatrix":'*) ;;
+  *)
+    rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+    echo "FAIL: e2e run artifacts missing responsiveMatrix: ${e2e_artifacts_body}" >&2
+    exit 1
+    ;;
+esac
+e2e_fail_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"routes":["/login"],"browsers":["firefox"],"viewports":["mobile"],"simulatedFailures":[{"category":"auth","browser":"firefox","viewport":"mobile","message":"Login request failed on mobile viewport","consoleError":"TypeError: Auth failed","failedRequest":{"method":"POST","url":"/api/v1/auth/login","statusCode":500,"failureText":"Internal Server Error"}}]}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/e2e-tests")"
+e2e_fail_code="$(echo "${e2e_fail_resp}" | tail -n 1)"
+e2e_fail_body="$(echo "${e2e_fail_resp}" | sed '$d')"
+if [[ "${e2e_fail_code}" != "201" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 201 from failing e2e-tests run, got ${e2e_fail_code}: ${e2e_fail_body}" >&2
+  exit 1
+fi
+for field in '"status":"failed"' '"failureScreenshotCount":1' '"failureTraceCount":1' '"consoleErrorCount":1' '"failedRequestCount":1' 'TypeError: Auth failed' '/api/v1/auth/login'; do
+  case "${e2e_fail_body}" in
+    *"${field}"*) ;;
+    *)
+      rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+      echo "FAIL: failing e2e-tests run missing ${field}: ${e2e_fail_body}" >&2
+      exit 1
+      ;;
+  esac
+done
 foreign_e2e_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
   "${WEB_URL%/}/api/v1/e2e-runs/${e2e_run_id}")"
 if [[ "${foreign_e2e_code}" != "404" ]]; then
   rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
   echo "FAIL: expected 404 for outsider e2e run access, got ${foreign_e2e_code}" >&2
+  exit 1
+fi
+foreign_e2e_artifacts_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/e2e-runs/${e2e_run_id}/artifacts")"
+if [[ "${foreign_e2e_artifacts_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider e2e artifacts access, got ${foreign_e2e_artifacts_code}" >&2
   exit 1
 fi
 

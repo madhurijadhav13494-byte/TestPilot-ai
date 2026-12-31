@@ -1,8 +1,9 @@
-import type {
-  E2EBehaviorObservation,
-  E2EScenario,
-  E2EScenarioStep,
-  ScenarioCategory,
+import {
+  SCENARIO_CATEGORIES,
+  type E2EBehaviorObservation,
+  type E2EScenario,
+  type E2EScenarioStep,
+  type ScenarioCategory,
 } from '../browser.types';
 
 export interface ScenarioGenerationInput {
@@ -45,6 +46,9 @@ function inferRouteCategory(route: string): ScenarioCategory {
   }
   if (/\/(contact|settings|profile|create|new|edit|checkout|form|invite)/.test(lower)) {
     return 'form';
+  }
+  if (/\/(buttons|actions|controls|interactive|modal|toggle)/.test(lower)) {
+    return 'button';
   }
   if (/\/(dashboard|reports|overview|repos|issues|executions|analysis)/.test(lower)) {
     return 'user_journey';
@@ -104,7 +108,8 @@ function buildStepsForRoute(route: string, category: ScenarioCategory): E2EScena
         },
       ];
     }
-    return [
+    const isSignup = /\/(register|signup)/.test(route.toLowerCase());
+    const steps: E2EScenarioStep[] = [
       { order: 1, action: 'goto', description: `Open auth page ${route}`, target: route },
       {
         order: 2,
@@ -133,6 +138,24 @@ function buildStepsForRoute(route: string, category: ScenarioCategory): E2EScena
         target: 'main',
       },
     ];
+    if (!isSignup) {
+      steps.push(
+        {
+          order: 6,
+          action: 'logout',
+          description: 'Trigger logout control to verify sign-out',
+          target: 'button:has-text("Sign out"), [data-testid="logout-button"]',
+        },
+        {
+          order: 7,
+          action: 'assert_url',
+          description: 'Verify redirect to login page after logout',
+          target: 'page',
+          expected: '/login',
+        },
+      );
+    }
+    return steps;
   }
 
   if (category === 'form') {
@@ -405,4 +428,15 @@ export function generateBrowserScenarios(input: ScenarioGenerationInput): E2ESce
   }
 
   return scenarios;
+}
+
+export function computeCategoryCoverage(scenarios: E2EScenario[]): {
+  coveredCategories: ScenarioCategory[];
+  missingCategories: ScenarioCategory[];
+} {
+  const present = new Set<ScenarioCategory>(scenarios.map((scenario) => scenario.category));
+  return {
+    coveredCategories: SCENARIO_CATEGORIES.filter((category) => present.has(category)),
+    missingCategories: SCENARIO_CATEGORIES.filter((category) => !present.has(category)),
+  };
 }

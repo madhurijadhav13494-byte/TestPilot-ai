@@ -285,9 +285,14 @@ test.describe('TesyPilot AI platform smoke', () => {
     await page.getByTestId('sidebar-link-e2e-testing').click();
     await expect(page).toHaveURL(/\/e2e-testing$/);
     await expect(page.getByTestId('module-page-e2e-testing')).toBeVisible();
+    await page.getByTestId('e2e-acceptance-criteria-input').fill('Submitting form shows confirmation');
+    await page.getByTestId('e2e-behaviors-input').fill('Logout redirect | /logout | Redirects to /login');
     await page.getByTestId('run-e2e-tests-button').click();
     await expect(page.getByTestId('e2e-report-card')).toBeVisible();
+    await expect(page.getByTestId('e2e-category-coverage')).toBeVisible();
     await expect(page.getByTestId('e2e-browser-matrix')).toBeVisible();
+    await expect(page.getByTestId('e2e-responsive-matrix')).toContainText('layout validated');
+    await expect(page.getByTestId('e2e-scenarios-list')).toBeVisible();
     await expect(page.getByTestId('e2e-artifacts-panel')).toBeVisible();
 
     // Navigate to Coverage from sidebar and verify controls/scorecard workspace

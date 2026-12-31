@@ -12,6 +12,7 @@ import { createE2ERunSchema } from './browser.schemas';
 import type {
   BrowserEngine,
   E2ECaptureArtifacts,
+  E2ERunArtifactsResponse,
   E2ERunInputs,
   E2ERunListResponse,
   E2ERunResponse,
@@ -22,7 +23,7 @@ import type {
   ViewportPreset,
 } from './browser.types';
 import { captureBrowserArtifacts } from './capture';
-import { generateBrowserScenarios } from './generation';
+import { computeCategoryCoverage, generateBrowserScenarios } from './generation';
 import { executePlaywrightScenarios } from './runner';
 
 interface E2ERunRow {
@@ -54,9 +55,11 @@ function toIso(value: Date | string | null): string | null {
 function emptyArtifacts(): E2ECaptureArtifacts {
   return {
     screenshots: [],
+    failureScreenshots: [],
     consoleErrors: [],
     failedRequests: [],
     traces: [],
+    failureTraces: [],
     browserMatrix: [],
     responsiveMatrix: [],
   };
@@ -66,14 +69,41 @@ function toResponse(row: E2ERunRow): E2ERunResponse {
   const scenarios = Array.isArray(row.scenarios) ? row.scenarios : [];
   const results = Array.isArray(row.results) ? row.results : [];
   const rawArtifacts = row.artifacts ?? {};
+  const screenshots = Array.isArray(rawArtifacts.screenshots) ? rawArtifacts.screenshots : [];
+  const traces = Array.isArray(rawArtifacts.traces) ? rawArtifacts.traces : [];
+  const failedKeys = new Set(
+    results
+      .filter((r) => r.status === 'failed')
+      .map((r) => `${r.scenarioId}:${r.browser}:${r.viewport.preset}`),
+  );
+  const failureScreenshots = Array.isArray(rawArtifacts.failureScreenshots)
+    ? rawArtifacts.failureScreenshots
+    : screenshots.filter(
+        (s) => s.fullPage || failedKeys.has(`${s.scenarioId}:${s.browser}:${s.viewport}`),
+      );
+  const failureTraces = Array.isArray(rawArtifacts.failureTraces)
+    ? rawArtifacts.failureTraces
+    : traces.filter((t) => failedKeys.has(`${t.scenarioId}:${t.browser}:${t.viewport}`));
   const artifacts: E2ECaptureArtifacts = {
-    screenshots: Array.isArray(rawArtifacts.screenshots) ? rawArtifacts.screenshots : [],
+    screenshots,
+    failureScreenshots,
     consoleErrors: Array.isArray(rawArtifacts.consoleErrors) ? rawArtifacts.consoleErrors : [],
     failedRequests: Array.isArray(rawArtifacts.failedRequests) ? rawArtifacts.failedRequests : [],
-    traces: Array.isArray(rawArtifacts.traces) ? rawArtifacts.traces : [],
-    browserMatrix: Array.isArray(rawArtifacts.browserMatrix) ? rawArtifacts.browserMatrix : [],
+    traces,
+    failureTraces,
+    browserMatrix: Array.isArray(rawArtifacts.browserMatrix)
+      ? rawArtifacts.browserMatrix.map((entry) => ({
+          ...entry,
+          status: entry.status ?? (entry.failed > 0 ? 'failed' : 'passed'),
+        }))
+      : [],
     responsiveMatrix: Array.isArray(rawArtifacts.responsiveMatrix)
-      ? rawArtifacts.responsiveMatrix
+      ? rawArtifacts.responsiveMatrix.map((entry) => ({
+          ...entry,
+          status: entry.status ?? (entry.failed > 0 ? 'failed' : 'passed'),
+          layoutValidated: entry.layoutValidated ?? true,
+          horizontalOverflow: entry.horizontalOverflow ?? false,
+        }))
       : [],
   };
   const passed = results.filter((r) => r.status === 'passed').length;
@@ -81,6 +111,7 @@ function toResponse(row: E2ERunRow): E2ERunResponse {
   const skipped = results.filter((r) => r.status === 'skipped').length;
   const totalDurationMs = results.reduce((sum, r) => sum + (r.durationMs || 0), 0);
   const summary = row.summary ?? {};
+  const coverage = computeCategoryCoverage(scenarios);
 
   return {
     id: row.id,
@@ -116,9 +147,19 @@ function toResponse(row: E2ERunRow): E2ERunResponse {
       ),
       totalDurationMs: Number(summary.totalDurationMs ?? totalDurationMs),
       screenshotCount: Number(summary.screenshotCount ?? artifacts.screenshots.length),
+      failureScreenshotCount: Number(
+        summary.failureScreenshotCount ?? artifacts.failureScreenshots.length,
+      ),
       consoleErrorCount: Number(summary.consoleErrorCount ?? artifacts.consoleErrors.length),
       failedRequestCount: Number(summary.failedRequestCount ?? artifacts.failedRequests.length),
       traceCount: Number(summary.traceCount ?? artifacts.traces.length),
+      failureTraceCount: Number(summary.failureTraceCount ?? artifacts.failureTraces.length),
+      coveredCategories: Array.isArray(summary.coveredCategories)
+        ? summary.coveredCategories
+        : coverage.coveredCategories,
+      missingCategories: Array.isArray(summary.missingCategories)
+        ? summary.missingCategories
+        : coverage.missingCategories,
     },
     error: row.error ?? null,
     startedAt: toIso(row.started_at) ?? new Date().toISOString(),
@@ -235,6 +276,7 @@ export class BrowserService {
     const failed = results.filter((r) => r.status === 'failed').length;
     const skipped = results.filter((r) => r.status === 'skipped').length;
     const totalDurationMs = results.reduce((sum, r) => sum + r.durationMs, 0);
+    const coverage = computeCategoryCoverage(scenarios);
     const summary: E2ERunSummary = {
       scenariosTotal: scenarios.length,
       executionsTotal: results.length,
@@ -245,9 +287,13 @@ export class BrowserService {
         results.length > 0 ? Math.round((passed / results.length) * 1000) / 10 : 100,
       totalDurationMs,
       screenshotCount: artifacts.screenshots.length,
+      failureScreenshotCount: artifacts.failureScreenshots.length,
       consoleErrorCount: artifacts.consoleErrors.length,
       failedRequestCount: artifacts.failedRequests.length,
       traceCount: artifacts.traces.length,
+      failureTraceCount: artifacts.failureTraces.length,
+      coveredCategories: coverage.coveredCategories,
+      missingCategories: coverage.missingCategories,
     };
 
     const inputsPayload: E2ERunInputs = {
@@ -321,5 +367,26 @@ export class BrowserService {
     }
     await this.organizationsService.requireMembershipOrNotFound(actorUserId, row.organization_id);
     return toResponse(row);
+  }
+
+  async getE2ERunArtifacts(
+    actorUserId: string,
+    rawRunId: string,
+  ): Promise<E2ERunArtifactsResponse> {
+    const run = await this.getE2ERun(actorUserId, rawRunId);
+    return {
+      runId: run.runId,
+      repositoryId: run.repositoryId,
+      status: run.status,
+      artifacts: run.artifacts,
+      summary: {
+        screenshotCount: run.summary.screenshotCount,
+        failureScreenshotCount: run.summary.failureScreenshotCount,
+        consoleErrorCount: run.summary.consoleErrorCount,
+        failedRequestCount: run.summary.failedRequestCount,
+        traceCount: run.summary.traceCount,
+        failureTraceCount: run.summary.failureTraceCount,
+      },
+    };
   }
 }

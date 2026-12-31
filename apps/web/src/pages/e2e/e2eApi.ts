@@ -37,6 +37,17 @@ export interface E2ECaptureArtifacts {
     storageKey: string;
     fullPage: boolean;
   }>;
+  failureScreenshots: Array<{
+    id: string;
+    scenarioId: string;
+    browser: BrowserEngine;
+    viewport: ViewportPreset;
+    width: number;
+    height: number;
+    label: string;
+    storageKey: string;
+    fullPage: boolean;
+  }>;
   consoleErrors: Array<{
     scenarioId: string;
     browser: BrowserEngine;
@@ -61,12 +72,21 @@ export interface E2ECaptureArtifacts {
     durationMs: number;
     events: Array<{ name: string; eventType: string; status: string; timestampMs: number }>;
   }>;
+  failureTraces: Array<{
+    scenarioId: string;
+    browser: BrowserEngine;
+    viewport: ViewportPreset;
+    storageKey: string;
+    durationMs: number;
+    events: Array<{ name: string; eventType: string; status: string; timestampMs: number }>;
+  }>;
   browserMatrix: Array<{
     browser: BrowserEngine;
     total: number;
     passed: number;
     failed: number;
     durationMs: number;
+    status: 'passed' | 'failed';
   }>;
   responsiveMatrix: Array<{
     viewport: ViewportPreset;
@@ -75,6 +95,9 @@ export interface E2ECaptureArtifacts {
     total: number;
     passed: number;
     failed: number;
+    status: 'passed' | 'failed';
+    layoutValidated: boolean;
+    horizontalOverflow: boolean;
   }>;
 }
 
@@ -97,11 +120,37 @@ export interface E2ERunResponse {
     passRatePercent: number;
     totalDurationMs: number;
     screenshotCount: number;
+    failureScreenshotCount: number;
     consoleErrorCount: number;
     failedRequestCount: number;
     traceCount: number;
+    failureTraceCount: number;
+    coveredCategories: string[];
+    missingCategories: string[];
   };
   createdAt: string;
+}
+
+export interface E2EBehaviorInput {
+  name: string;
+  route: string;
+  action?: string;
+  outcome: string;
+}
+
+export interface E2ERunArtifactsResponse {
+  runId: string;
+  repositoryId: string;
+  status: string;
+  artifacts: E2ECaptureArtifacts;
+  summary: {
+    screenshotCount: number;
+    failureScreenshotCount: number;
+    consoleErrorCount: number;
+    failedRequestCount: number;
+    traceCount: number;
+    failureTraceCount: number;
+  };
 }
 
 async function parseError(res: Response, fallback: string): Promise<Error> {
@@ -137,6 +186,7 @@ export async function runE2ETests(
     routes?: string[];
     userStories?: string[];
     acceptanceCriteria?: string[];
+    behaviors?: E2EBehaviorInput[];
     browsers?: BrowserEngine[];
     viewports?: ViewportPreset[];
   },
@@ -161,4 +211,16 @@ export async function getE2ERun(runId: string, signal?: AbortSignal): Promise<E2
   });
   if (!res.ok) throw await parseError(res, 'Unable to load E2E run details.');
   return (await res.json()) as E2ERunResponse;
+}
+
+export async function getE2ERunArtifacts(
+  runId: string,
+  signal?: AbortSignal,
+): Promise<E2ERunArtifactsResponse> {
+  const res = await fetch(`/api/v1/e2e-runs/${encodeURIComponent(runId)}/artifacts`, {
+    credentials: 'include',
+    signal,
+  });
+  if (!res.ok) throw await parseError(res, 'Unable to load E2E run artifacts.');
+  return (await res.json()) as E2ERunArtifactsResponse;
 }

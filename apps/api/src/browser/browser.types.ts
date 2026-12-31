@@ -142,15 +142,18 @@ export interface E2ETraceArtifact {
 
 export interface E2ECaptureArtifacts {
   screenshots: E2EScreenshotArtifact[];
+  failureScreenshots: E2EScreenshotArtifact[];
   consoleErrors: E2EConsoleErrorArtifact[];
   failedRequests: E2EFailedRequestArtifact[];
   traces: E2ETraceArtifact[];
+  failureTraces: E2ETraceArtifact[];
   browserMatrix: Array<{
     browser: BrowserEngine;
     total: number;
     passed: number;
     failed: number;
     durationMs: number;
+    status: 'passed' | 'failed';
   }>;
   responsiveMatrix: Array<{
     viewport: ViewportPreset;
@@ -159,6 +162,9 @@ export interface E2ECaptureArtifacts {
     total: number;
     passed: number;
     failed: number;
+    status: 'passed' | 'failed';
+    layoutValidated: boolean;
+    horizontalOverflow: boolean;
   }>;
 }
 
@@ -171,9 +177,13 @@ export interface E2ERunSummary {
   passRatePercent: number;
   totalDurationMs: number;
   screenshotCount: number;
+  failureScreenshotCount: number;
   consoleErrorCount: number;
   failedRequestCount: number;
   traceCount: number;
+  failureTraceCount: number;
+  coveredCategories: ScenarioCategory[];
+  missingCategories: ScenarioCategory[];
 }
 
 export interface E2ESimulatedFailure {
@@ -233,4 +243,20 @@ export interface E2ERunResponse {
 export interface E2ERunListResponse {
   repositoryId: string;
   runs: E2ERunResponse[];
+}
+
+export interface E2ERunArtifactsResponse {
+  runId: string;
+  repositoryId: string;
+  status: E2ERunStatus;
+  artifacts: E2ECaptureArtifacts;
+  summary: Pick<
+    E2ERunSummary,
+    | 'screenshotCount'
+    | 'failureScreenshotCount'
+    | 'consoleErrorCount'
+    | 'failedRequestCount'
+    | 'traceCount'
+    | 'failureTraceCount'
+  >;
 }

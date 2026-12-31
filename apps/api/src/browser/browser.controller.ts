@@ -11,7 +11,11 @@ import {
 } from '@nestjs/common';
 import { type AuthenticatedRequest, SessionAuthGuard } from '../auth';
 import { BrowserService } from './browser.service';
-import type { E2ERunListResponse, E2ERunResponse } from './browser.types';
+import type {
+  E2ERunArtifactsResponse,
+  E2ERunListResponse,
+  E2ERunResponse,
+} from './browser.types';
 
 @Controller()
 @UseGuards(SessionAuthGuard)
@@ -42,5 +46,13 @@ export class BrowserController {
     @Req() req: AuthenticatedRequest,
   ): Promise<E2ERunResponse> {
     return this.browserService.getE2ERun(req.authSession!.user.id, id);
+  }
+
+  @Get('e2e-runs/:id/artifacts')
+  getE2ERunArtifacts(
+    @Param('id') id: string,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<E2ERunArtifactsResponse> {
+    return this.browserService.getE2ERunArtifacts(req.authSession!.user.id, id);
   }
 }

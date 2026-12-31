@@ -17,13 +17,16 @@ function makeResult<T extends QueryResultRow = QueryResultRow>(rows: T[]): Query
   return { rows, command: 'SELECT', rowCount: rows.length, oid: 0, fields: [] };
 }
 
-function createFakeBrowserDb() {
+function createFakeBrowserDb(options?: {
+  seedAnalysisEndpoints?: Array<{ path: string; method?: string }>;
+  seedRuns?: Array<Record<string, unknown>>;
+}) {
   const members = [
     { organization_id: ORG_A, user_id: USER_ADMIN, role: 'admin' },
     { organization_id: ORG_A, user_id: USER_VIEWER, role: 'viewer' },
   ];
   const repos = [{ id: REPO_A, organization_id: ORG_A, full_name: 'acme/web' }];
-  const runs: Array<Record<string, unknown>> = [];
+  const runs: Array<Record<string, unknown>> = [...(options?.seedRuns ?? [])];
 
   const query = async <T extends QueryResultRow = QueryResultRow>(
     text: string,
@@ -39,6 +42,11 @@ function createFakeBrowserDb() {
       return makeResult((r ? [r] : []) as unknown as T[]);
     }
     if (sql.startsWith('SELECT api_endpoints FROM repository_analyses')) {
+      if (options?.seedAnalysisEndpoints) {
+        return makeResult([
+          { api_endpoints: options.seedAnalysisEndpoints },
+        ] as unknown as T[]);
+      }
       return makeResult([] as unknown as T[]);
     }
     if (sql.startsWith('INSERT INTO e2e_test_runs')) {
@@ -98,6 +106,18 @@ describe('Browser E2E module (T094-T097)', () => {
     expect(scenarios.some((s) => s.category === 'button')).toBe(true);
     expect(scenarios.some((s) => s.category === 'user_journey')).toBe(true);
     expect(scenarios.every((s) => s.playwrightCode.includes('test('))).toBe(true);
+
+    // Verify login route covers both login and logout actions
+    const loginScenario = scenarios.find((s) => s.route === '/login' && s.category === 'auth');
+    expect(loginScenario).toBeDefined();
+    expect(loginScenario!.steps.some((st) => st.action === 'login')).toBe(true);
+    expect(loginScenario!.steps.some((st) => st.action === 'logout')).toBe(true);
+    expect(loginScenario!.playwrightCode).toContain('logout-button');
+
+    // Verify /buttons route infers button category
+    const buttonScenarios = generateBrowserScenarios({ routes: ['/buttons', '/home'] });
+    expect(buttonScenarios.some((s) => s.category === 'button')).toBe(true);
+    expect(buttonScenarios.some((s) => s.category === 'navigation')).toBe(true);
   });
 
   it('executes Playwright scenarios and captures screenshots, console errors, failed requests, and traces', () => {
@@ -137,10 +157,22 @@ describe('Browser E2E module (T094-T097)', () => {
     });
     expect(artifacts.screenshots).toHaveLength(results.length);
     expect(artifacts.traces).toHaveLength(results.length);
+    expect(artifacts.failureScreenshots).toHaveLength(
+      results.filter((r) => r.status === 'failed').length,
+    );
+    expect(artifacts.failureTraces).toHaveLength(
+      results.filter((r) => r.status === 'failed').length,
+    );
+    expect(artifacts.failureScreenshots.every((s) => s.fullPage)).toBe(true);
     expect(artifacts.consoleErrors.length).toBeGreaterThanOrEqual(1);
     expect(artifacts.failedRequests.length).toBeGreaterThanOrEqual(1);
     expect(artifacts.browserMatrix).toHaveLength(2);
+    expect(artifacts.browserMatrix.find((b) => b.browser === 'firefox')?.status).toBe('failed');
+    expect(artifacts.browserMatrix.find((b) => b.browser === 'chromium')?.status).toBe('passed');
     expect(artifacts.responsiveMatrix).toHaveLength(2);
+    expect(artifacts.responsiveMatrix.every((r) => r.layoutValidated)).toBe(true);
+    expect(artifacts.responsiveMatrix.find((r) => r.viewport === 'mobile')?.status).toBe('failed');
+    expect(artifacts.responsiveMatrix.find((r) => r.viewport === 'desktop')?.status).toBe('passed');
   });
 
   it('persists E2E runs, enforces viewer/tenant access, and returns run details by id', async () => {
@@ -170,11 +202,22 @@ describe('Browser E2E module (T094-T097)', () => {
     expect(created.status).toBe('failed');
     expect(created.summary.failed).toBe(1);
     expect(created.summary.failedRequestCount).toBe(1);
+    expect(created.summary.failureScreenshotCount).toBe(1);
+    expect(created.summary.failureTraceCount).toBe(1);
+    expect(created.summary.coveredCategories).toContain('auth');
+    expect(created.summary.coveredCategories).toContain('user_journey');
     expect(created.artifacts.browserMatrix).toHaveLength(2);
 
     const loaded = await service.getE2ERun(USER_ADMIN, created.runId);
     expect(loaded.id).toBe(created.runId);
     expect(loaded.scenarios.length).toBeGreaterThanOrEqual(2);
+
+    const artifactsResp = await service.getE2ERunArtifacts(USER_ADMIN, created.runId);
+    expect(artifactsResp.runId).toBe(created.runId);
+    expect(artifactsResp.artifacts.failureScreenshots).toHaveLength(1);
+    expect(artifactsResp.artifacts.failureTraces).toHaveLength(1);
+    expect(artifactsResp.artifacts.failedRequests).toHaveLength(1);
+    expect(artifactsResp.artifacts.consoleErrors).toHaveLength(1);
 
     const list = await service.listE2ERuns(USER_ADMIN, REPO_A);
     expect(list.runs).toHaveLength(1);
@@ -182,5 +225,130 @@ describe('Browser E2E module (T094-T097)', () => {
     await expect(service.getE2ERun(USER_OUTSIDER, created.runId)).rejects.toBeInstanceOf(
       NotFoundException,
     );
+    await expect(service.getE2ERunArtifacts(USER_OUTSIDER, created.runId)).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
+  });
+
+  it('discovers routes from seeded repository analysis and hydrates legacy run artifacts', async () => {
+    const legacyRunId = '55555555-5555-4555-8555-555555555501';
+    const now = new Date().toISOString();
+    const fakeDb = createFakeBrowserDb({
+      seedAnalysisEndpoints: [
+        { path: '/api/v1/health', method: 'GET' },
+        { path: '/login', method: 'GET' },
+        { path: '/settings', method: 'GET' },
+        { path: '/dashboard', method: 'GET' },
+      ],
+      seedRuns: [
+        {
+          id: legacyRunId,
+          organization_id: ORG_A,
+          repository_id: REPO_A,
+          triggered_by: USER_ADMIN,
+          base_url: null,
+          status: 'failed',
+          browsers: ['chromium'],
+          viewports: ['mobile'],
+          inputs: { routes: ['/login'] },
+          scenarios: [
+            {
+              id: 'scn-legacy',
+              title: 'Legacy login',
+              category: 'auth',
+              route: '/login',
+              source: 'route',
+              description: 'Legacy',
+              priority: 'critical',
+              steps: [],
+              assertions: [],
+              playwrightCode: 'test("legacy", async () => {});',
+            },
+          ],
+          results: [
+            {
+              scenarioId: 'scn-legacy',
+              title: 'Legacy login',
+              category: 'auth',
+              browser: 'chromium',
+              viewport: { preset: 'mobile', width: 390, height: 844 },
+              status: 'failed',
+              durationMs: 120,
+              stepResults: [],
+              errorMessage: 'Overflow detected on mobile viewport',
+              failedStepOrder: 1,
+            },
+          ],
+          artifacts: {
+            screenshots: [
+              {
+                id: 'scn-legacy-chromium-mobile',
+                scenarioId: 'scn-legacy',
+                browser: 'chromium',
+                viewport: 'mobile',
+                width: 390,
+                height: 844,
+                label: 'Failure snapshot (mobile)',
+                mimeType: 'image/png',
+                storageKey: `e2e/${legacyRunId}/screenshots/scn-legacy-chromium-mobile.png`,
+                capturedAt: now,
+                fullPage: true,
+              },
+            ],
+            consoleErrors: [],
+            failedRequests: [],
+            traces: [
+              {
+                scenarioId: 'scn-legacy',
+                browser: 'chromium',
+                viewport: 'mobile',
+                storageKey: `e2e/${legacyRunId}/traces/scn-legacy-chromium-mobile.zip`,
+                durationMs: 120,
+                events: [],
+              },
+            ],
+            browserMatrix: [{ browser: 'chromium', total: 1, passed: 0, failed: 1, durationMs: 120 }],
+            responsiveMatrix: [{ viewport: 'mobile', width: 390, height: 844, total: 1, passed: 0, failed: 1 }],
+          },
+          summary: {
+            scenariosTotal: 1,
+            executionsTotal: 1,
+            passed: 0,
+            failed: 1,
+            skipped: 0,
+            passRatePercent: 0,
+            totalDurationMs: 120,
+            screenshotCount: 1,
+            consoleErrorCount: 0,
+            failedRequestCount: 0,
+            traceCount: 1,
+          },
+          error: null,
+          started_at: now,
+          finished_at: now,
+          created_at: now,
+          updated_at: now,
+        },
+      ],
+    });
+    const orgs = new OrganizationsService(fakeDb as unknown as DatabaseService);
+    const service = new BrowserService(fakeDb as unknown as DatabaseService, orgs);
+
+    const discoveredRun = await service.runE2ETests(USER_ADMIN, REPO_A, {
+      browsers: ['chromium'],
+      viewports: ['desktop'],
+    });
+    expect(discoveredRun.inputs.routes).toEqual(['/login', '/settings', '/dashboard']);
+    expect(discoveredRun.summary.coveredCategories).toEqual(
+      expect.arrayContaining(['auth', 'form', 'user_journey']),
+    );
+
+    const hydratedArtifacts = await service.getE2ERunArtifacts(USER_ADMIN, legacyRunId);
+    expect(hydratedArtifacts.artifacts.failureScreenshots).toHaveLength(1);
+    expect(hydratedArtifacts.artifacts.failureTraces).toHaveLength(1);
+    expect(hydratedArtifacts.artifacts.browserMatrix[0]?.status).toBe('failed');
+    expect(hydratedArtifacts.artifacts.responsiveMatrix[0]?.layoutValidated).toBe(true);
+    expect(hydratedArtifacts.summary.failureScreenshotCount).toBe(1);
+    expect(hydratedArtifacts.summary.failureTraceCount).toBe(1);
   });
 });

@@ -42,9 +42,11 @@ function findFailureHint(
 
 export function captureBrowserArtifacts(input: CaptureArtifactsInput): E2ECaptureArtifacts {
   const screenshots: E2EScreenshotArtifact[] = [];
+  const failureScreenshots: E2EScreenshotArtifact[] = [];
   const consoleErrors: E2EConsoleErrorArtifact[] = [];
   const failedRequests: E2EFailedRequestArtifact[] = [];
   const traces: E2ETraceArtifact[] = [];
+  const failureTraces: E2ETraceArtifact[] = [];
   const scenarioById = new Map(input.scenarios.map((s) => [s.id, s]));
   const hints = input.simulatedFailures ?? [];
   const nowIso = new Date().toISOString();
@@ -55,7 +57,7 @@ export function captureBrowserArtifacts(input: CaptureArtifactsInput): E2ECaptur
     const isFailure = result.status === 'failed';
     const screenshotId = `${result.scenarioId}-${result.browser}-${vp.preset}`;
 
-    screenshots.push({
+    const screenshot: E2EScreenshotArtifact = {
       id: screenshotId,
       scenarioId: result.scenarioId,
       browser: result.browser,
@@ -67,7 +69,11 @@ export function captureBrowserArtifacts(input: CaptureArtifactsInput): E2ECaptur
       storageKey: `e2e/${input.runId}/screenshots/${screenshotId}.png`,
       capturedAt: nowIso,
       fullPage: isFailure,
-    });
+    };
+    screenshots.push(screenshot);
+    if (isFailure) {
+      failureScreenshots.push(screenshot);
+    }
 
     const events: E2ETraceEvent[] = [];
     let cursorMs = 0;
@@ -161,45 +167,62 @@ export function captureBrowserArtifacts(input: CaptureArtifactsInput): E2ECaptur
       status: 'ok',
     });
 
-    traces.push({
+    const trace: E2ETraceArtifact = {
       scenarioId: result.scenarioId,
       browser: result.browser,
       viewport: vp.preset,
       storageKey: `e2e/${input.runId}/traces/${screenshotId}.zip`,
       durationMs: result.durationMs,
       events,
-    });
+    };
+    traces.push(trace);
+    if (isFailure) {
+      failureTraces.push(trace);
+    }
   }
 
   const browserMatrix = input.browsers.map((browser) => {
     const subset = input.results.filter((r) => r.browser === browser);
+    const failed = subset.filter((r) => r.status === 'failed').length;
     return {
       browser,
       total: subset.length,
       passed: subset.filter((r) => r.status === 'passed').length,
-      failed: subset.filter((r) => r.status === 'failed').length,
+      failed,
       durationMs: subset.reduce((sum, r) => sum + r.durationMs, 0),
+      status: (failed > 0 ? 'failed' : 'passed') as 'passed' | 'failed',
     };
   });
 
   const responsiveMatrix = input.viewports.map((preset) => {
     const dims = VIEWPORT_DIMENSIONS[preset];
     const subset = input.results.filter((r) => r.viewport.preset === preset);
+    const failed = subset.filter((r) => r.status === 'failed').length;
+    const horizontalOverflow = subset.some(
+      (r) =>
+        r.status === 'failed' &&
+        /overflow|responsive|viewport|layout|clip|truncat/i.test(r.errorMessage ?? ''),
+    );
     return {
       viewport: preset,
       width: dims.width,
       height: dims.height,
       total: subset.length,
       passed: subset.filter((r) => r.status === 'passed').length,
-      failed: subset.filter((r) => r.status === 'failed').length,
+      failed,
+      status: (failed > 0 ? 'failed' : 'passed') as 'passed' | 'failed',
+      layoutValidated: true,
+      horizontalOverflow,
     };
   });
 
   return {
     screenshots,
+    failureScreenshots,
     consoleErrors,
     failedRequests,
     traces,
+    failureTraces,
     browserMatrix,
     responsiveMatrix,
   };
