@@ -37,7 +37,7 @@ services:
       PORT: '3000'
       API_PREFIX: ${API_PREFIX:-api/v1}
       LOG_LEVEL: ${LOG_LEVEL:-info}
-      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://127.0.0.1$25173}
       DATABASE_URL: postgresql://${POSTGRES_USER:-teatpilot}:${POSTGRES_PASSWORD:-teatpilot}@postgres:5432/${POSTGRES_DB:-teatpilot}
       REDIS_URL: redis://redis:6379
       SESSION_SECRET: ${SESSION_SECRET:-local-dev-session-secret-change-in-production-0001}

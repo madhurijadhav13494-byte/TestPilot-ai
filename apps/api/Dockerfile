@@ -6,7 +6,7 @@ COPY apps/api/package.json apps/api/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY workers/worker-base/package.json workers/worker-base/package.json
 
-RUN --mount=type=cache,target=/root/.npm npm ci --workspace=@teatpilot/api --include-workspace-root
+RUN --mount=type=cache,target=/root/.npm npm install --workspace=@teatpilot/api --include-workspace-root
 
 COPY apps/api apps/api
 RUN npm run build --workspace=@teatpilot/api
@@ -20,7 +20,7 @@ COPY apps/api/package.json apps/api/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY workers/worker-base/package.json workers/worker-base/package.json
 
-RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --workspace=@teatpilot/api --include-workspace-root
+RUN --mount=type=cache,target=/root/.npm npm install --omit=dev --workspace=@teatpilot/api --include-workspace-root
 
 COPY --from=builder /app/apps/api/dist ./apps/api/dist
 

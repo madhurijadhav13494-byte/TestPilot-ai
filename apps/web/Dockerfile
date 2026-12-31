@@ -6,7 +6,7 @@ COPY apps/web/package.json apps/web/package.json
 COPY apps/api/package.json apps/api/package.json
 COPY workers/worker-base/package.json workers/worker-base/package.json
 
-RUN --mount=type=cache,target=/root/.npm npm ci --workspace=@teatpilot/web --include-workspace-root
+RUN --mount=type=cache,target=/root/.npm npm install --workspace=@teatpilot/web --include-workspace-root
 
 COPY apps/web apps/web
 RUN npm run build --workspace=@teatpilot/web
