@@ -223,6 +223,10 @@ echo "${db_body}" | grep -q '0006_generation_review_and_executions.sql' || {
   echo "FAIL: generation review and executions migration not applied: ${db_body}" >&2
   exit 1
 }
+echo "${db_body}" | grep -q '0007_execution_results_and_artifacts.sql' || {
+  echo "FAIL: execution results and artifacts migration not applied: ${db_body}" >&2
+  exit 1
+}
 
 echo "Checking web health at ${WEB_URL}/health..."
 web_health="$(curl -fsS --max-time 10 "${WEB_URL%/}/health")"
@@ -791,6 +795,61 @@ foreign_exec_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w
 if [[ "${foreign_exec_code}" != "404" ]]; then
   rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
   echo "FAIL: expected 404 for outsider execution access, got ${foreign_exec_code}" >&2
+  exit 1
+fi
+
+# TEA-14: Internal worker results API (T061) + artifacts & history store (T062)
+worker_token="${INTERNAL_WORKER_TOKEN:-local-dev-internal-worker-token-change-in-production}"
+bad_worker_code="$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -H 'x-internal-worker-token: wrong-token' \
+  -d '{"status":"completed"}' \
+  "${WEB_URL%/}/api/v1/internal/executions/${exec_id}/results")"
+if [[ "${bad_worker_code}" != "401" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 401 for invalid internal worker token, got ${bad_worker_code}" >&2
+  exit 1
+fi
+
+worker_res_resp="$(curl -sS --max-time 10 -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -H "x-internal-worker-token: ${worker_token}" \
+  -d '{"workerId":"smoke-worker-1","status":"failed","exitCode":1,"logs":["pytest started","1 failed"],"testResults":[{"name":"test_smoke","file":"tests/test_smoke.py","status":"failed","durationMs":42,"errorMessage":"assert False","stackTrace":"AssertionError: assert False\n  at tests/test_smoke.py:3"}],"artifacts":[{"name":"junit.xml","artifactType":"junit","content":"<testsuite tests=\"1\" failures=\"1\"/>"}]}' \
+  "${WEB_URL%/}/api/v1/internal/executions/${exec_id}/results")"
+worker_res_code="$(echo "${worker_res_resp}" | tail -n 1)"
+worker_res_body="$(echo "${worker_res_resp}" | sed '$d')"
+if [[ "${worker_res_code}" != "200" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 200 from internal worker results API, got ${worker_res_code}: ${worker_res_body}" >&2
+  exit 1
+fi
+echo "${worker_res_body}" | grep -q '"status":"failed"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: worker results response missing failed status: ${worker_res_body}" >&2
+  exit 1
+}
+
+exec_artifacts_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/executions/${exec_id}/artifacts")"
+echo "${exec_artifacts_body}" | grep -q 'junit.xml' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: execution artifacts missing junit.xml: ${exec_artifacts_body}" >&2
+  exit 1
+}
+
+exec_history_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/executions/${exec_id}/history")"
+echo "${exec_history_body}" | grep -q 'smoke-worker-1' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: execution history missing smoke-worker-1: ${exec_history_body}" >&2
+  exit 1
+}
+
+foreign_artifacts_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/executions/${exec_id}/artifacts")"
+if [[ "${foreign_artifacts_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider execution artifacts access, got ${foreign_artifacts_code}" >&2
   exit 1
 fi
 

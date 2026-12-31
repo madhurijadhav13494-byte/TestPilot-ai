@@ -5,5 +5,7 @@ export {
   ExecutionService,
   selectExecutionEnvironment,
 } from './execution.service';
+export * from './artifacts';
 export * from './execution.types';
 export * from './orchestrator';
+export * from './worker-api';

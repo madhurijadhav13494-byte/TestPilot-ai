@@ -14,8 +14,10 @@ import {
   type ExecutionEnvironmentId,
   type ExecutionEnvironmentSpec,
   type ExecutionListResponse,
+  type ExecutionStackTrace,
   type ExecutionStatus,
   type ExecutionSummary,
+  type ExecutionTestCaseResult,
   type TestExecutionResponse,
 } from './execution.types';
 import {
@@ -112,6 +114,7 @@ interface TestExecutionRow {
   analysis_id: string | null;
   generation_id: string | null;
   worker_job_id: string | null;
+  worker_id?: string | null;
   triggered_by: string | null;
   branch: string;
   commit_sha: string | null;
@@ -125,8 +128,11 @@ interface TestExecutionRow {
   resource_limits: Partial<WorkerResourceLimits> | null;
   network_policy: string;
   timeout_ms: number;
+  exit_code?: number | null;
   summary: Partial<ExecutionSummary> | null;
+  test_results?: ExecutionTestCaseResult[] | null;
   logs: string[] | null;
+  stack_traces?: ExecutionStackTrace[] | null;
   error: string | null;
   started_at: Date | string | null;
   finished_at: Date | string | null;
@@ -157,6 +163,7 @@ function toExecutionResponse(row: TestExecutionRow): TestExecutionResponse {
     analysisId: row.analysis_id,
     generationId: row.generation_id,
     workerJobId: row.worker_job_id,
+    workerId: row.worker_id ?? null,
     triggeredBy: row.triggered_by,
     branch: row.branch,
     commitSha: row.commit_sha,
@@ -174,6 +181,7 @@ function toExecutionResponse(row: TestExecutionRow): TestExecutionResponse {
     },
     networkPolicy: (row.network_policy as WorkerNetworkPolicy) || 'none',
     timeoutMs: Number(row.timeout_ms ?? 300_000),
+    exitCode: typeof row.exit_code === 'number' ? row.exit_code : null,
     summary: {
       total: Number(summary.total ?? 0),
       passed: Number(summary.passed ?? 0),
@@ -183,7 +191,9 @@ function toExecutionResponse(row: TestExecutionRow): TestExecutionResponse {
       coveragePercent:
         typeof summary.coveragePercent === 'number' ? summary.coveragePercent : null,
     },
+    testResults: Array.isArray(row.test_results) ? row.test_results : [],
     logs: Array.isArray(row.logs) ? row.logs : [],
+    stackTraces: Array.isArray(row.stack_traces) ? row.stack_traces : [],
     error: row.error ?? null,
     startedAt: toIso(row.started_at),
     finishedAt: toIso(row.finished_at),
@@ -388,7 +398,28 @@ export class ExecutionService implements OnModuleInit {
       ],
     );
 
-    return toExecutionResponse(insertRes.rows[0]);
+    const createdRow = insertRes.rows[0];
+    await this.database.query(
+      `INSERT INTO execution_history (
+         execution_id, organization_id, repository_id,
+         event_type, status, actor_type, actor_id, message, payload
+       )
+       VALUES ($1, $2, $3, 'queued', 'queued', 'user', $4, $5, $6::jsonb)`,
+      [
+        createdRow.id,
+        createdRow.organization_id,
+        createdRow.repository_id,
+        actorUserId,
+        `Queued execution in ${spec.displayName} (${branch})`,
+        JSON.stringify({
+          environment: spec.id,
+          framework,
+          testTargetsCount: input.testTargets.length,
+        }),
+      ],
+    );
+
+    return toExecutionResponse(createdRow);
   }
 
   async listExecutions(

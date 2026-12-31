@@ -470,10 +470,54 @@ export function AnalysisPage({
                 <p className="feature-card-body">
                   Impacted files: <strong>{latestImpact.summary.impactedFilesCount}</strong> ·
                   Transitive dependents:{' '}
-                  <strong>{latestImpact.summary.transitiveDependentsCount}</strong> · Endpoints:{' '}
+                  <strong>{latestImpact.summary.transitiveDependentsCount}</strong> · Symbols:{' '}
+                  <strong>{latestImpact.summary.impactedSymbolsCount}</strong> · Endpoints:{' '}
                   <strong>{latestImpact.summary.impactedEndpointsCount}</strong> · Recommended
                   scope: <code>{latestImpact.recommendedScope}</code>
                 </p>
+                {latestImpact.changedFiles.length > 0 && (
+                  <div data-testid="impact-changed-files">
+                    <h4 className="feature-card-title">Changed files</h4>
+                    <ul className="org-list">
+                      {latestImpact.changedFiles.slice(0, 12).map((filePath) => (
+                        <li key={filePath} className="org-list-row">
+                          <code>{filePath}</code>
+                          <span className="badge">direct_change</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {latestImpact.impactedSymbols.length > 0 && (
+                  <div data-testid="impact-symbols-list">
+                    <h4 className="feature-card-title">Changed &amp; impacted functions/classes</h4>
+                    <ul className="org-list">
+                      {latestImpact.impactedSymbols.slice(0, 12).map((sym, idx) => (
+                        <li key={`${sym.filePath}-${sym.name}-${idx}`} className="org-list-row">
+                          <code>
+                            {sym.nodeType} {sym.name} ({sym.filePath})
+                          </code>
+                          <span className="badge">{sym.reason}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {latestImpact.impactedFiles.length > 0 && (
+                  <div data-testid="impact-modules-list">
+                    <h4 className="feature-card-title">Affected modules</h4>
+                    <ul className="org-list">
+                      {latestImpact.impactedFiles.slice(0, 12).map((mod) => (
+                        <li key={mod.path} className="org-list-row">
+                          <code>{mod.path}</code>
+                          <span className="badge">
+                            {mod.reason} (depth {mod.depth})
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
                 {latestImpact.impactedTests.length > 0 && (
                   <ul className="org-list" data-testid="impact-tests-list">
                     {latestImpact.impactedTests.slice(0, 10).map((item) => (

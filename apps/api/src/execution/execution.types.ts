@@ -25,6 +25,36 @@ export interface ExecutionEnvironmentSpec {
   timeoutMs: number;
 }
 
+export const EXECUTION_ARTIFACT_TYPES = [
+  'log',
+  'junit',
+  'coverage',
+  'screenshot',
+  'trace',
+  'report',
+  'stack_trace',
+  'other',
+] as const;
+
+export type ExecutionArtifactType = (typeof EXECUTION_ARTIFACT_TYPES)[number];
+
+export const EXECUTION_HISTORY_EVENT_TYPES = [
+  'queued',
+  'started',
+  'results_received',
+  'completed',
+  'failed',
+  'timeout',
+  'cancelled',
+  'artifact_stored',
+] as const;
+
+export type ExecutionHistoryEventType = (typeof EXECUTION_HISTORY_EVENT_TYPES)[number];
+
+export const EXECUTION_ACTOR_TYPES = ['user', 'worker', 'system'] as const;
+
+export type ExecutionActorType = (typeof EXECUTION_ACTOR_TYPES)[number];
+
 export interface ExecutionSummary {
   total: number;
   passed: number;
@@ -32,6 +62,24 @@ export interface ExecutionSummary {
   skipped: number;
   durationMs: number;
   coveragePercent: number | null;
+}
+
+export interface ExecutionStackTrace {
+  testName: string;
+  message: string;
+  file: string | null;
+  line: number | null;
+  column: number | null;
+  raw: string;
+}
+
+export interface ExecutionTestCaseResult {
+  name: string;
+  file: string | null;
+  status: 'passed' | 'failed' | 'skipped' | 'error';
+  durationMs: number;
+  errorMessage: string | null;
+  stackTrace: string | null;
 }
 
 export interface TestExecutionResponse {
@@ -42,6 +90,7 @@ export interface TestExecutionResponse {
   analysisId: string | null;
   generationId: string | null;
   workerJobId: string | null;
+  workerId: string | null;
   triggeredBy: string | null;
   branch: string;
   commitSha: string | null;
@@ -55,8 +104,11 @@ export interface TestExecutionResponse {
   resourceLimits: WorkerResourceLimits;
   networkPolicy: WorkerNetworkPolicy;
   timeoutMs: number;
+  exitCode: number | null;
   summary: ExecutionSummary;
+  testResults: ExecutionTestCaseResult[];
   logs: string[];
+  stackTraces: ExecutionStackTrace[];
   error: string | null;
   startedAt: string | null;
   finishedAt: string | null;

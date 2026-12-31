@@ -69,6 +69,7 @@ export const envSchema = z.object({
   LLM_API_KEY: optionalNonEmptyString,
   WORKER_TIMEOUT_MS: z.coerce.number().int().min(1000).max(3600000).default(300000),
   WORKER_MEMORY_MB: z.coerce.number().int().min(64).max(16384).default(512),
+  INTERNAL_WORKER_TOKEN: optionalNonEmptyString,
   ARTIFACTS_DIR: z.string().trim().min(1).default('./artifacts'),
   BACKUP_DIR: z.string().trim().min(1).default('./backups'),
   BACKUP_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(14),

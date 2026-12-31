@@ -224,6 +224,8 @@ test.describe('TesyPilot AI platform smoke', () => {
     await page.getByTestId('impact-files-input').fill('src/app.controller.ts');
     await page.getByTestId('run-impact-analysis-button').click();
     await expect(page.getByTestId('impact-analysis-results')).toBeVisible();
+    await expect(page.getByTestId('impact-changed-files')).toContainText('src/app.controller.ts');
+    await expect(page.getByTestId('impact-modules-list')).toContainText('src/app.controller.ts');
 
     await page.getByTestId('open-knowledge-graph-button').click();
     await expect(page).toHaveURL(/\/analysis\/graph$/);
@@ -236,6 +238,16 @@ test.describe('TesyPilot AI platform smoke', () => {
     await page.getByTestId('generate-tests-button').click();
     await expect(page.getByTestId('generation-review-card')).toBeVisible();
     await expect(page.getByTestId('generation-validation-status')).toBeVisible();
+
+    // Navigate to Test Execution from sidebar, start a run, and verify detail tabs
+    await page.getByTestId('sidebar-link-test-execution').click();
+    await expect(page).toHaveURL(/\/test-execution$/);
+    await expect(page.getByTestId('module-page-test-execution')).toBeVisible();
+    await page.getByTestId('start-execution-button').click();
+    await expect(page.getByTestId('execution-detail-card')).toBeVisible();
+    await expect(page.getByTestId('execution-tab-logs')).toBeVisible();
+    await expect(page.getByTestId('execution-tab-artifacts')).toBeVisible();
+    await expect(page.getByTestId('execution-tab-history')).toBeVisible();
   });
 
   test('toggles light and dark theme and persists across reloads', async ({ page }) => {

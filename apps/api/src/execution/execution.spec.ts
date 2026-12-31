@@ -112,6 +112,9 @@ function createFakeExecutionDb() {
       }
       return makeResult([]);
     }
+    if (sql.startsWith('INSERT INTO execution_history')) {
+      return makeResult([]);
+    }
     throw new Error(`Unhandled SQL in execution.spec: ${sql}`);
   };
 
