@@ -248,6 +248,15 @@ test.describe('TesyPilot AI platform smoke', () => {
     await expect(page.getByTestId('execution-tab-logs')).toBeVisible();
     await expect(page.getByTestId('execution-tab-artifacts')).toBeVisible();
     await expect(page.getByTestId('execution-tab-history')).toBeVisible();
+
+    // Navigate to API Testing from sidebar, run API contract tests, and verify report
+    await page.getByTestId('sidebar-link-api-testing').click();
+    await expect(page).toHaveURL(/\/api-testing$/);
+    await expect(page.getByTestId('module-page-api-testing')).toBeVisible();
+    await page.getByTestId('run-api-tests-button').click();
+    await expect(page.getByTestId('api-tests-report-card')).toBeVisible();
+    await expect(page.getByTestId('api-tests-metrics')).toBeVisible();
+    await expect(page.getByTestId('api-tests-category-breakdown')).toBeVisible();
   });
 
   test('toggles light and dark theme and persists across reloads', async ({ page }) => {

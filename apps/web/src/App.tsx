@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AnalysisPage, KnowledgeGraphPage } from './pages/analysis';
+import { ApiTestsPage } from './pages/api-tests';
 import { AuthPage, getCurrentSession, logoutUser, type AuthUser } from './pages/auth';
 import { ExecutionsPage } from './pages/executions';
 import { GenerationPage } from './pages/generation';
@@ -1281,6 +1282,20 @@ export function App() {
             />
           ) : route === '/test-execution' ? (
             <ExecutionsPage
+              currentUser={currentUser}
+              sessionLoading={sessionLoading}
+              onNavigateLogin={() => {
+                setAuthNotice(null);
+                navigate('/login');
+              }}
+              onNavigateRegister={() => {
+                setAuthNotice(null);
+                navigate('/register');
+              }}
+              onNavigateHome={() => navigate('/')}
+            />
+          ) : route === '/api-testing' ? (
+            <ApiTestsPage
               currentUser={currentUser}
               sessionLoading={sessionLoading}
               onNavigateLogin={() => {

@@ -28,7 +28,7 @@
       "language": "java",
       "displayName": "Java 21 (JUnit/Gradle/Maven)",
       "dockerfilePath": "workers/environments/java/Dockerfile",
-      "frameworks": ["junit", "gradle", "maven"],
+      "frameworks": ["junit", "testng", "gradle", "maven"],
       "defaultCommand": ["mvn", "-q", "test"],
       "resourceLimits": { "memoryMb": 512, "cpus": 1, "pidsLimit": 128 },
       "networkPolicy": "none",

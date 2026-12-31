@@ -8,6 +8,7 @@ import {
 import { DatabaseService } from '../common/database';
 import { assertValidOrganizationId } from '../common/rbac';
 import { OrganizationsService } from '../organizations';
+import { defaultFrameworkAdapterRegistry } from './adapters';
 import { createExecutionSchema } from './execution.schemas';
 import {
   EXECUTION_STATUSES,
@@ -55,7 +56,7 @@ export const EXECUTION_ENVIRONMENTS: readonly ExecutionEnvironmentSpec[] = [
     language: 'java',
     displayName: 'Java 21 (JUnit/Gradle/Maven)',
     dockerfilePath: 'workers/environments/java/Dockerfile',
-    frameworks: ['junit', 'gradle', 'maven'],
+    frameworks: ['junit', 'testng', 'gradle', 'maven'],
     defaultCommand: ['mvn', '-q', 'test'],
     resourceLimits: { memoryMb: 512, cpus: 1, pidsLimit: 128 },
     networkPolicy: 'none',
@@ -77,34 +78,19 @@ export const EXECUTION_ENVIRONMENTS: readonly ExecutionEnvironmentSpec[] = [
 export function selectExecutionEnvironment(
   rawLanguage?: string | null,
   rawFramework?: string | null,
-): { spec: ExecutionEnvironmentSpec; framework: string } {
-  const lang = (rawLanguage ?? '').trim().toLowerCase();
+): { spec: ExecutionEnvironmentSpec; framework: string; command: string[] } {
   const fw = (rawFramework ?? '').trim().toLowerCase();
-
-  let spec: ExecutionEnvironmentSpec | undefined;
-
-  if (fw) {
-    spec = EXECUTION_ENVIRONMENTS.find((env) => env.frameworks.includes(fw));
-  }
-  if (!spec && lang) {
-    if (lang.includes('python') || lang === 'py') {
-      spec = EXECUTION_ENVIRONMENTS.find((env) => env.id === 'python-3.12');
-    } else if (lang.includes('java') && !lang.includes('javascript')) {
-      spec = EXECUTION_ENVIRONMENTS.find((env) => env.id === 'java-21');
-    } else if (lang === 'go' || lang === 'golang') {
-      spec = EXECUTION_ENVIRONMENTS.find((env) => env.id === 'go-1.23');
-    } else if (
-      lang.includes('typescript') ||
-      lang.includes('javascript') ||
-      lang.includes('node')
-    ) {
-      spec = EXECUTION_ENVIRONMENTS.find((env) => env.id === 'node-22');
-    }
-  }
-
-  const chosen = spec ?? EXECUTION_ENVIRONMENTS[1]; // node-22 default
-  const framework = fw || chosen.frameworks[0];
-  return { spec: chosen, framework };
+  const adapter = defaultFrameworkAdapterRegistry.resolveAdapter(rawLanguage, rawFramework);
+  const spec =
+    EXECUTION_ENVIRONMENTS.find((env) => env.id === adapter.environmentId) ??
+    EXECUTION_ENVIRONMENTS[1];
+  const resolvedFramework =
+    fw && adapter.matches(fw) ? adapter.id : fw || adapter.id || spec.frameworks[0];
+  return {
+    spec,
+    framework: resolvedFramework,
+    command: adapter.buildRunCommand([]),
+  };
 }
 
 interface TestExecutionRow {
@@ -326,10 +312,13 @@ export class ExecutionService implements OnModuleInit {
       }
     }
 
-    const { spec, framework } = selectExecutionEnvironment(detectedLanguage, detectedFramework);
+    const { spec, framework, command: adapterCommand } = selectExecutionEnvironment(
+      detectedLanguage,
+      detectedFramework,
+    );
     const branch = input.branch || repo.default_branch;
     const command =
-      input.command && input.command.length > 0 ? input.command : spec.defaultCommand;
+      input.command && input.command.length > 0 ? input.command : adapterCommand;
 
     const workerJob = await this.workerOrchestrator.enqueueJob(actorUserId, repo.organization_id, {
       kind: 'test-execution',

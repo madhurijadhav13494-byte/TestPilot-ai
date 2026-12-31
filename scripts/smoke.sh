@@ -227,6 +227,10 @@ echo "${db_body}" | grep -q '0007_execution_results_and_artifacts.sql' || {
   echo "FAIL: execution results and artifacts migration not applied: ${db_body}" >&2
   exit 1
 }
+echo "${db_body}" | grep -q '0008_api_tests_and_repair_approvals.sql' || {
+  echo "FAIL: api tests and repair approvals migration not applied: ${db_body}" >&2
+  exit 1
+}
 
 echo "Checking web health at ${WEB_URL}/health..."
 web_health="$(curl -fsS --max-time 10 "${WEB_URL%/}/health")"
@@ -795,6 +799,87 @@ foreign_exec_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w
 if [[ "${foreign_exec_code}" != "404" ]]; then
   rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
   echo "FAIL: expected 404 for outsider execution access, got ${foreign_exec_code}" >&2
+  exit 1
+fi
+
+# TEA-17: API testing endpoints (T089-T092) + cross-org isolation
+api_test_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"slaThresholdMs":250,"openApiSpec":{"openapi":"3.0.3","info":{"title":"Smoke API","version":"1.0.0"},"paths":{"/api/v1/smoke":{"get":{"summary":"Smoke check","responses":{"200":{"description":"ok"}}}}}},"observations":[{"method":"GET","path":"/api/v1/smoke","statusCode":200,"responseHeaders":{"content-type":"application/json"},"responseBody":{"status":"ok"},"durationMs":28}]}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/api-tests")"
+api_test_code="$(echo "${api_test_resp}" | tail -n 1)"
+api_test_body="$(echo "${api_test_resp}" | sed '$d')"
+if [[ "${api_test_code}" != "201" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 201 from API test run, got ${api_test_code}: ${api_test_body}" >&2
+  exit 1
+fi
+echo "${api_test_body}" | grep -q '"passRatePercent":100' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: API test run missing passRatePercent 100: ${api_test_body}" >&2
+  exit 1
+}
+api_run_id="$(echo "${api_test_body}" | sed -n 's/.*"runId":"\([^"]*\)".*/\1/p' | head -n 1)"
+api_run_get_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/api-test-runs/${api_run_id}")"
+echo "${api_run_get_body}" | grep -q "${api_run_id}" || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: GET api-test-run did not return ${api_run_id}: ${api_run_get_body}" >&2
+  exit 1
+}
+foreign_api_run_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/api-test-runs/${api_run_id}")"
+if [[ "${foreign_api_run_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider api-test-run access, got ${foreign_api_run_code}" >&2
+  exit 1
+fi
+
+# TEA-17: Test repair approval flow (T107) — generates review patch, re-runs tests, never auto-merges
+bad_automerge_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"title":"Bad repair","filePath":"tests/test_smoke.py","originalContent":"a","proposedContent":"b","autoMerge":true}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/repair-proposals")"
+if [[ "${bad_automerge_code}" != "400" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 400 rejecting autoMerge:true repair proposal, got ${bad_automerge_code}" >&2
+  exit 1
+fi
+repair_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"title":"Smoke repair patch","filePath":"tests/test_smoke.py","branch":"main","originalContent":"assert False","proposedContent":"assert True","relevantTests":["tests/test_smoke.py"]}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/repair-proposals")"
+repair_code="$(echo "${repair_resp}" | tail -n 1)"
+repair_body="$(echo "${repair_resp}" | sed '$d')"
+if [[ "${repair_code}" != "201" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 201 creating repair proposal, got ${repair_code}: ${repair_body}" >&2
+  exit 1
+fi
+repair_id="$(echo "${repair_body}" | sed -n 's/.*"proposalId":"\([^"]*\)".*/\1/p' | head -n 1)"
+repair_approve_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  -X POST -H 'Content-Type: application/json' -d '{"note":"smoke approve"}' \
+  "${WEB_URL%/}/api/v1/repair-proposals/${repair_id}/approve")"
+echo "${repair_approve_body}" | grep -q '"mergeStatus":"never_auto_merged"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: approved repair missing never_auto_merged: ${repair_approve_body}" >&2
+  exit 1
+}
+echo "${repair_approve_body}" | grep -q '"autoMerge":false' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: approved repair autoMerge must be false: ${repair_approve_body}" >&2
+  exit 1
+}
+echo "${repair_approve_body}" | grep -q '"rerunExecutionId":"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: approved repair missing rerunExecutionId: ${repair_approve_body}" >&2
+  exit 1
+}
+foreign_repair_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/repair-proposals/${repair_id}")"
+if [[ "${foreign_repair_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider repair proposal access, got ${foreign_repair_code}" >&2
   exit 1
 fi
 

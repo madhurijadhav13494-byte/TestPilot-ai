@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { APP_FILTER, APP_PIPE } from '@nestjs/core';
 import { AnalysisModule } from './analysis';
+import { ApiTestsModule } from './apitests';
 import { AuthModule } from './auth';
 import { AppConfigModule } from './common/config';
 import { DatabaseModule } from './common/database';
@@ -14,6 +15,7 @@ import { WorkerOrchestratorModule } from './execution/orchestrator';
 import { GenerationModule } from './generation';
 import { GithubIntegrationModule } from './github';
 import { OrganizationsModule } from './organizations';
+import { RepairApprovalModule } from './repair';
 
 @Module({
   imports: [
@@ -29,6 +31,8 @@ import { OrganizationsModule } from './organizations';
     ExecutionModule,
     AnalysisModule,
     GenerationModule,
+    ApiTestsModule,
+    RepairApprovalModule,
     HealthModule,
   ],
   providers: [
