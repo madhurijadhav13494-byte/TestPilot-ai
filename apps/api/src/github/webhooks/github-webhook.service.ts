@@ -2,6 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import {
   BadRequestException,
   Injectable,
+  Logger,
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -16,6 +17,29 @@ export interface GithubWebhookHeaders {
   deliveryId?: string;
   signature256?: string;
 }
+
+export interface GithubWebhookEventContext {
+  organizationId: string;
+  repositoryId: string;
+  eventId: string | null;
+  deliveryId: string;
+  eventType: 'push' | 'pull_request';
+  action: string | null;
+  branch: string | null;
+  commitSha: string | null;
+  prNumber: number | null;
+  prTitle: string | null;
+  changedFiles: string[];
+}
+
+export interface GithubWebhookEventHookResult {
+  pipelineRunId?: string | null;
+  pipelineStatus?: string | null;
+}
+
+export type GithubWebhookEventHook = (
+  context: GithubWebhookEventContext,
+) => Promise<GithubWebhookEventHookResult | void>;
 
 export function computeGithubWebhookSignature(rawBody: Buffer, secret: string): string {
   const digest = createHmac('sha256', secret).update(rawBody).digest('hex');
@@ -41,11 +65,20 @@ export function verifyGithubWebhookSignature(
 
 @Injectable()
 export class GithubWebhookService {
+  private readonly logger = new Logger(GithubWebhookService.name);
+  private readonly eventHooks: GithubWebhookEventHook[] = [];
+
   constructor(
     private readonly database: DatabaseService,
     private readonly config: ConfigService<EnvConfig, true>,
     private readonly syncService: GithubSyncService,
   ) {}
+
+  registerEventHook(hook: GithubWebhookEventHook): void {
+    if (!this.eventHooks.includes(hook)) {
+      this.eventHooks.push(hook);
+    }
+  }
 
   async handleWebhook(
     rawBody: Buffer,
@@ -74,7 +107,14 @@ export class GithubWebhookService {
     const parsed = parseGithubWebhookPayload(eventHeader, payload);
     const payloadHash = createHash('sha256').update(rawBody).digest('hex');
 
-    return this.database.withTransaction(async (client) => {
+    const outcome: {
+      synced: {
+        organizationId: string;
+        repositoryId: string;
+        eventId: string | null;
+      } | null;
+      result: WebhookProcessResult;
+    } = await this.database.withTransaction(async (client) => {
       const existing = await client.query<{
         delivery_id: string;
         repository_id: string | null;
@@ -88,16 +128,23 @@ export class GithubWebhookService {
 
       if (existing.rows.length > 0) {
         return {
-          status: 'duplicate',
-          duplicate: true,
-          deliveryId,
-          eventType: parsed.eventType,
-          repositoryId: existing.rows[0].repository_id,
-          eventId: null,
-          changedFilesCount: 0,
-          commitsCount: 0,
-          branch: parsed.branch,
-          commitSha: parsed.commitSha,
+          synced: null as {
+            organizationId: string;
+            repositoryId: string;
+            eventId: string | null;
+          } | null,
+          result: {
+            status: 'duplicate' as const,
+            duplicate: true,
+            deliveryId,
+            eventType: parsed.eventType,
+            repositoryId: existing.rows[0].repository_id,
+            eventId: null,
+            changedFilesCount: 0,
+            commitsCount: 0,
+            branch: parsed.branch,
+            commitSha: parsed.commitSha,
+          },
         };
       }
 
@@ -116,7 +163,7 @@ export class GithubWebhookService {
         );
       }
 
-      const deliveryStatus =
+      const deliveryStatus: 'processed' | 'ignored' =
         parsed.eventType === 'ping' || synced ? 'processed' : 'ignored';
 
       await client.query(
@@ -142,17 +189,61 @@ export class GithubWebhookService {
       );
 
       return {
-        status: deliveryStatus,
-        duplicate: false,
-        deliveryId,
-        eventType: parsed.eventType,
-        repositoryId: synced?.repositoryId ?? null,
-        eventId: synced?.eventId ?? null,
-        changedFilesCount: parsed.changedFiles.length,
-        commitsCount: parsed.commits.length,
-        branch: parsed.branch,
-        commitSha: parsed.commitSha,
+        synced,
+        result: {
+          status: deliveryStatus,
+          duplicate: false,
+          deliveryId,
+          eventType: parsed.eventType,
+          repositoryId: synced?.repositoryId ?? null,
+          eventId: synced?.eventId ?? null,
+          changedFilesCount: parsed.changedFiles.length,
+          commitsCount: parsed.commits.length,
+          branch: parsed.branch,
+          commitSha: parsed.commitSha,
+        },
       };
     });
+
+    if (
+      !outcome.result.duplicate &&
+      outcome.synced &&
+      (parsed.eventType === 'push' || parsed.eventType === 'pull_request') &&
+      this.eventHooks.length > 0
+    ) {
+      const eventContext: GithubWebhookEventContext = {
+        organizationId: outcome.synced.organizationId,
+        repositoryId: outcome.synced.repositoryId,
+        eventId: outcome.synced.eventId,
+        deliveryId,
+        eventType: parsed.eventType,
+        action: parsed.action,
+        branch: parsed.branch,
+        commitSha: parsed.commitSha,
+        prNumber: parsed.prNumber,
+        prTitle: parsed.prTitle,
+        changedFiles: parsed.changedFiles,
+      };
+
+      for (const hook of this.eventHooks) {
+        try {
+          const hookResult = await hook(eventContext);
+          if (hookResult?.pipelineRunId) {
+            outcome.result.pipelineRunId = hookResult.pipelineRunId;
+          }
+          if (hookResult?.pipelineStatus) {
+            outcome.result.pipelineStatus = hookResult.pipelineStatus;
+          }
+        } catch (err) {
+          this.logger.warn(
+            `Webhook event hook failed for delivery ${deliveryId}: ${
+              err instanceof Error ? err.message : String(err)
+            }`,
+          );
+        }
+      }
+    }
+
+    return outcome.result;
   }
 }

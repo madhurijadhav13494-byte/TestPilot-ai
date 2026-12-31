@@ -659,6 +659,50 @@ export class GithubChecksService implements OnModuleInit {
     });
   }
 
+  async publishSystemPrCheck(params: {
+    repositoryId: string;
+    organizationId: string;
+    repoFullName: string;
+    actorUserId: string | null;
+    prNumber: number;
+    headSha: string;
+    branch?: string;
+    workerJobId?: string;
+    checkName?: string;
+    executionStatus: PrExecutionStatus;
+    testsPassed: number;
+    testsFailed: number;
+    testsSkipped: number;
+    durationMs: number;
+    coveragePercent?: number;
+    summary?: string;
+    detailsUrl?: string;
+  }): Promise<PrCheckRunResponse> {
+    return this.persistAndDispatchCheck({
+      repo: {
+        id: params.repositoryId,
+        organization_id: params.organizationId,
+        full_name: params.repoFullName,
+      },
+      actorUserId: params.actorUserId,
+      input: {
+        prNumber: params.prNumber,
+        headSha: params.headSha,
+        branch: params.branch,
+        workerJobId: params.workerJobId,
+        checkName: params.checkName,
+        executionStatus: params.executionStatus,
+        testsPassed: params.testsPassed,
+        testsFailed: params.testsFailed,
+        testsSkipped: params.testsSkipped,
+        durationMs: params.durationMs,
+        coveragePercent: params.coveragePercent,
+        summary: params.summary,
+        detailsUrl: params.detailsUrl,
+      },
+    });
+  }
+
   async listPrChecks(
     actorUserId: string,
     rawRepositoryId: string,

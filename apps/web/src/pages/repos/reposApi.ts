@@ -503,3 +503,118 @@ export async function publishPrCheck(
   }
   return (await res.json()) as PrCheckRunResponse;
 }
+
+export type PipelineTriggerType = 'webhook' | 'ci_api' | 'manual';
+export type PipelineRunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'blocked';
+export type PipelineEnvironment = 'local' | 'dev' | 'staging' | 'ci' | 'production';
+
+export interface PipelineStageRecord {
+  name: 'safety_policy' | 'analysis' | 'regression_selection' | 'execution' | 'pr_check';
+  status: 'completed' | 'queued' | 'running' | 'skipped' | 'blocked' | 'failed';
+  message: string;
+  resourceId: string | null;
+  startedAt: string;
+  completedAt: string | null;
+}
+
+export interface PipelineRunResponse {
+  id: string;
+  pipelineRunId: string;
+  organizationId: string;
+  repositoryId: string;
+  eventId: string | null;
+  deliveryId: string | null;
+  triggerType: PipelineTriggerType;
+  eventType: string;
+  branch: string;
+  commitSha: string | null;
+  prNumber: number | null;
+  environment: PipelineEnvironment;
+  status: PipelineRunStatus;
+  analysisId: string | null;
+  regressionSelectionId: string | null;
+  executionId: string | null;
+  prCheckRunId: string | null;
+  stages: PipelineStageRecord[];
+  safetyPolicy: {
+    allowed: boolean;
+    environment: PipelineEnvironment;
+    authorized: boolean;
+    destructiveTestingBlocked: boolean;
+    safeMode: 'passive_static_only' | 'non_destructive_active';
+    reasons: string[];
+  };
+  humanReviewGates: {
+    testSavingRequiresApproval: boolean;
+    autoSavedTests: number;
+    repairRequiresApproval: boolean;
+    autoAppliedRepairs: number;
+    note: string;
+  };
+  summary: {
+    changedFilesCount: number;
+    selectedTestsCount: number;
+    fullSuiteCount: number;
+    estimatedSavingsPercent: number;
+    executionStatus: string | null;
+    prCheckConclusion: string | null;
+    commitStatusState: string | null;
+    prCommentsEnabled: boolean;
+    safeMode: 'passive_static_only' | 'non_destructive_active';
+    destructiveTestingBlocked: boolean;
+  };
+  error: string | null;
+  startedAt: string;
+  completedAt: string | null;
+  createdAt: string;
+}
+
+export interface PipelineRunsListResponse {
+  repositoryId: string;
+  pipelineRuns: PipelineRunResponse[];
+}
+
+export async function listPipelineRuns(
+  repositoryId: string,
+  signal?: AbortSignal,
+): Promise<PipelineRunsListResponse> {
+  const res = await fetch(
+    `/api/v1/repositories/${encodeURIComponent(repositoryId)}/pipeline-runs`,
+    {
+      credentials: 'include',
+      signal,
+    },
+  );
+  if (!res.ok) {
+    throw await parseError(res, 'Unable to load pipeline runs.');
+  }
+  return (await res.json()) as PipelineRunsListResponse;
+}
+
+export async function triggerPipelineRun(
+  repositoryId: string,
+  input: {
+    branch?: string;
+    commitSha?: string;
+    prNumber?: number;
+    eventType?: 'push' | 'pull_request' | 'manual' | 'ci_trigger';
+    environment?: PipelineEnvironment;
+    destructiveTestingRequested?: boolean;
+    authorized?: boolean;
+    changedFiles?: string[];
+  },
+): Promise<PipelineRunResponse> {
+  const res = await fetch(
+    `/api/v1/repositories/${encodeURIComponent(repositoryId)}/pipeline-runs`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(input),
+    },
+  );
+  if (!res.ok) {
+    throw await parseError(res, 'Unable to trigger CI/CD quality pipeline.');
+  }
+  return (await res.json()) as PipelineRunResponse;
+}

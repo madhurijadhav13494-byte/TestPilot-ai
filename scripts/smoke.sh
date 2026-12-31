@@ -243,6 +243,10 @@ echo "${db_body}" | grep -q '0013_reports_and_notifications.sql' || {
   echo "FAIL: reports and notifications migration not applied: ${db_body}" >&2
   exit 1
 }
+echo "${db_body}" | grep -q '0014_pipeline_runs.sql' || {
+  echo "FAIL: pipeline runs migration not applied: ${db_body}" >&2
+  exit 1
+}
 
 echo "Checking web health at ${WEB_URL}/health..."
 web_health="$(curl -fsS --max-time 10 "${WEB_URL%/}/health")"
@@ -1532,6 +1536,105 @@ foreign_pr_checks_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/nu
 if [[ "${foreign_pr_checks_code}" != "404" ]]; then
   rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
   echo "FAIL: expected 404 for outsider PR checks access, got ${foreign_pr_checks_code}" >&2
+  exit 1
+fi
+
+# TEA-22: Pipeline-triggered quality flow (Story 10.1, FR-046)
+pipeline_pr_delivery_id="smoke-pr-pipeline-${smoke_nonce}"
+pipeline_pr_payload="{\"action\":\"opened\",\"number\":88,\"repository\":{\"full_name\":\"${repo_full_name}\"},\"pull_request\":{\"number\":88,\"title\":\"Smoke PR quality pipeline\",\"head\":{\"ref\":\"develop\",\"sha\":\"face1234feed5678\"},\"user\":{\"login\":\"smoke\"},\"changed_files_list\":[\"src/smoke.controller.ts\"]}}"
+pipeline_pr_sig="sha256=$(printf '%s' "${pipeline_pr_payload}" | openssl dgst -sha256 -hmac "${webhook_secret}" | awk '{print $NF}')"
+
+pipeline_wh_resp="$(curl -sS --max-time 10 -w $'\n%{http_code}' \
+  -X POST \
+  -H 'Content-Type: application/json' \
+  -H 'X-GitHub-Event: pull_request' \
+  -H "X-GitHub-Delivery: ${pipeline_pr_delivery_id}" \
+  -H "X-Hub-Signature-256: ${pipeline_pr_sig}" \
+  --data-raw "${pipeline_pr_payload}" \
+  "${WEB_URL%/}/api/v1/webhooks/github")"
+pipeline_wh_code="$(echo "${pipeline_wh_resp}" | tail -n 1)"
+pipeline_wh_body="$(echo "${pipeline_wh_resp}" | sed '$d')"
+if [[ "${pipeline_wh_code}" != "200" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 200 from signed PR webhook pipeline trigger, got ${pipeline_wh_code}: ${pipeline_wh_body}" >&2
+  exit 1
+fi
+echo "${pipeline_wh_body}" | grep -q '"pipelineRunId":"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: PR webhook response missing pipelineRunId: ${pipeline_wh_body}" >&2
+  exit 1
+}
+
+pipeline_runs_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/pipeline-runs")"
+echo "${pipeline_runs_body}" | grep -q '"autoSavedTests":0' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: pipeline runs missing human review gate autoSavedTests:0: ${pipeline_runs_body}" >&2
+  exit 1
+}
+echo "${pipeline_runs_body}" | grep -q '"autoAppliedRepairs":0' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: pipeline runs missing human review gate autoAppliedRepairs:0: ${pipeline_runs_body}" >&2
+  exit 1
+}
+
+ci_trigger_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d "{\"repositoryId\":\"${repo_id}\",\"branch\":\"develop\",\"commitSha\":\"face1234feed5678\",\"prNumber\":89,\"changedFiles\":[\"src/smoke.controller.ts\"]}" \
+  "${WEB_URL%/}/api/v1/ci/trigger")"
+ci_trigger_code="$(echo "${ci_trigger_resp}" | tail -n 1)"
+ci_trigger_body="$(echo "${ci_trigger_resp}" | sed '$d')"
+if [[ "${ci_trigger_code}" != "202" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 202 from /api/v1/ci/trigger, got ${ci_trigger_code}: ${ci_trigger_body}" >&2
+  exit 1
+fi
+for field in '"analysisId":"' '"regressionSelectionId":"' '"executionId":"' '"prCheckRunId":"'; do
+  echo "${ci_trigger_body}" | grep -q "${field}" || {
+    rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+    echo "FAIL: ci/trigger response missing ${field}: ${ci_trigger_body}" >&2
+    exit 1
+  }
+done
+
+# FR-046: Destructive security testing against production must be blocked
+ci_blocked_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d "{\"repositoryId\":\"${repo_id}\",\"branch\":\"production\",\"environment\":\"production\",\"destructiveTestingRequested\":true}" \
+  "${WEB_URL%/}/api/v1/ci/trigger")"
+ci_blocked_code="$(echo "${ci_blocked_resp}" | tail -n 1)"
+ci_blocked_body="$(echo "${ci_blocked_resp}" | sed '$d')"
+if [[ "${ci_blocked_code}" != "202" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 202 from blocked production destructive ci/trigger, got ${ci_blocked_code}: ${ci_blocked_body}" >&2
+  exit 1
+fi
+echo "${ci_blocked_body}" | grep -q '"status":"blocked"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: destructive production ci/trigger was not blocked: ${ci_blocked_body}" >&2
+  exit 1
+}
+echo "${ci_blocked_body}" | grep -q '"destructiveTestingBlocked":true' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: blocked pipeline missing destructiveTestingBlocked:true: ${ci_blocked_body}" >&2
+  exit 1
+}
+
+# Cross-org isolation on pipeline runs and ci/trigger
+foreign_pipeline_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/pipeline-runs")"
+if [[ "${foreign_pipeline_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider pipeline runs access, got ${foreign_pipeline_code}" >&2
+  exit 1
+fi
+foreign_ci_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d "{\"repositoryId\":\"${repo_id}\",\"branch\":\"main\"}" \
+  "${WEB_URL%/}/api/v1/ci/trigger")"
+if [[ "${foreign_ci_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider ci/trigger access, got ${foreign_ci_code}" >&2
   exit 1
 fi
 

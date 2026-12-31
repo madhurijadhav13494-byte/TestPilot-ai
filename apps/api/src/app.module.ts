@@ -20,6 +20,7 @@ import { GithubIntegrationModule } from './github';
 import { IssuesModule } from './issues';
 import { OrganizationsModule } from './organizations';
 import { PerformanceModule } from './performance';
+import { PipelineModule } from './pipeline';
 import { RegressionModule } from './regression';
 import { RepairApprovalModule, RepairModule } from './repair';
 import { ReportsModule } from './reports';
@@ -45,6 +46,7 @@ import { SecurityModule } from './security';
     BrowserModule,
     CoverageModule,
     PerformanceModule,
+    PipelineModule,
     SecurityModule,
     DashboardModule,
     ReportsModule,

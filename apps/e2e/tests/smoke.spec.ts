@@ -212,6 +212,16 @@ test.describe('TesyPilot AI platform smoke', () => {
     await expect(page.getByTestId('pr-check-notice')).toBeVisible();
     await expect(page.getByTestId('pr-checks-list')).toContainText('PR #42');
 
+    await expect(page.getByTestId('pipeline-runs-card')).toBeVisible();
+    await expect(page.getByTestId('pipeline-human-review-badge')).toContainText(
+      'Human review required',
+    );
+    await page.getByTestId('pipeline-pr-input').fill('42');
+    await page.getByTestId('run-pipeline-button').click();
+    await expect(page.getByTestId('pipeline-notice')).toBeVisible();
+    await expect(page.getByTestId('pipeline-runs-list')).toContainText('PR #42');
+    await expect(page.getByTestId('pipeline-runs-list')).toContainText('auto-saved tests: 0');
+
     // Navigate to Code Analysis and Knowledge Graph Search from sidebar
     await page.getByTestId('sidebar-link-analysis').click();
     await expect(page).toHaveURL(/\/analysis$/);

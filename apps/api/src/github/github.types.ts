@@ -116,6 +116,8 @@ export interface WebhookProcessResult {
   commitsCount: number;
   branch: string | null;
   commitSha: string | null;
+  pipelineRunId?: string | null;
+  pipelineStatus?: string | null;
 }
 
 export type SyncTriggerType = 'manual' | 'scheduled' | 'webhook';

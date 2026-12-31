@@ -2,12 +2,16 @@ import { useCallback, useEffect, useState } from 'react';
 import type { AuthUser } from '../../auth';
 import {
   compareRepositoryRefs,
+  listPipelineRuns,
   listPrChecks,
   listRepositoryBranches,
   listRepositoryCommits,
   listRepositoryEvents,
   publishPrCheck,
   syncRepository,
+  triggerPipelineRun,
+  type PipelineEnvironment,
+  type PipelineRunResponse,
   type PrCheckRunResponse,
   type RepositoryBranchSummary,
   type RepositoryCommitSummary,
@@ -57,6 +61,13 @@ export function RepositoryEventsPage({
   const [isPublishingCheck, setIsPublishingCheck] = useState(false);
   const [prCheckNotice, setPrCheckNotice] = useState<string | null>(null);
   const [prCheckError, setPrCheckError] = useState<string | null>(null);
+  const [pipelineRuns, setPipelineRuns] = useState<PipelineRunResponse[]>([]);
+  const [pipelineBranchInput, setPipelineBranchInput] = useState('main');
+  const [pipelinePrInput, setPipelinePrInput] = useState('');
+  const [pipelineEnvInput, setPipelineEnvInput] = useState<PipelineEnvironment>('ci');
+  const [isRunningPipeline, setIsRunningPipeline] = useState(false);
+  const [pipelineNotice, setPipelineNotice] = useState<string | null>(null);
+  const [pipelineError, setPipelineError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -65,11 +76,12 @@ export function RepositoryEventsPage({
       setLoading(true);
       setError(null);
       try {
-        const [result, branchList, commitList, checksData] = await Promise.all([
+        const [result, branchList, commitList, checksData, pipelineData] = await Promise.all([
           listRepositoryEvents(repositoryId, { eventType, branch: branchFilter }, signal),
           listRepositoryBranches(repositoryId, signal).catch(() => []),
           listRepositoryCommits(repositoryId, branchFilter || undefined, signal).catch(() => []),
           listPrChecks(repositoryId, signal).catch(() => null),
+          listPipelineRuns(repositoryId, signal).catch(() => null),
         ]);
         setData(result);
         setBranches(branchList);
@@ -77,6 +89,9 @@ export function RepositoryEventsPage({
         if (checksData && Array.isArray(checksData.checkRuns)) {
           setPrChecks(checksData.checkRuns);
           setPrCommentsEnabled(Boolean(checksData.prCommentsEnabled));
+        }
+        if (pipelineData && Array.isArray(pipelineData.pipelineRuns)) {
+          setPipelineRuns(pipelineData.pipelineRuns);
         }
       } catch (err: unknown) {
         if (err instanceof DOMException && err.name === 'AbortError') {
@@ -154,6 +169,39 @@ export function RepositoryEventsPage({
       setPrCheckError(err instanceof Error ? err.message : 'Unable to publish PR check update.');
     } finally {
       setIsPublishingCheck(false);
+    }
+  };
+
+  const handleRunPipeline = async () => {
+    setIsRunningPipeline(true);
+    setPipelineError(null);
+    setPipelineNotice(null);
+    try {
+      const parsedPr = pipelinePrInput.trim()
+        ? Number.parseInt(pipelinePrInput.trim(), 10)
+        : undefined;
+      const run = await triggerPipelineRun(repositoryId, {
+        branch: pipelineBranchInput.trim() || data?.repository.defaultBranch || 'main',
+        prNumber: parsedPr && Number.isInteger(parsedPr) && parsedPr > 0 ? parsedPr : undefined,
+        eventType: parsedPr ? 'pull_request' : 'push',
+        environment: pipelineEnvInput,
+      });
+      setPipelineRuns((prev) => [run, ...prev.filter((item) => item.id !== run.id)]);
+      setPipelineNotice(
+        `Pipeline ${run.status}: analysis, regression selection (${run.summary.selectedTestsCount} selected), execution (${run.summary.executionStatus ?? 'n/a'}), and PR check updated. ${run.humanReviewGates.note}`,
+      );
+      if (run.prCheckRunId) {
+        const checksData = await listPrChecks(repositoryId).catch(() => null);
+        if (checksData && Array.isArray(checksData.checkRuns)) {
+          setPrChecks(checksData.checkRuns);
+        }
+      }
+    } catch (err: unknown) {
+      setPipelineError(
+        err instanceof Error ? err.message : 'Unable to trigger CI/CD quality pipeline.',
+      );
+    } finally {
+      setIsRunningPipeline(false);
     }
   };
 
@@ -329,6 +377,116 @@ export function RepositoryEventsPage({
               </ul>
             )}
           </div>
+        )}
+      </article>
+
+      <article className="status-card" data-testid="pipeline-runs-card">
+        <div className="status-card-header">
+          <h3 className="feature-card-title">CI/CD Quality Pipeline</h3>
+          <span className="status-pill status-pill--ok" data-testid="pipeline-human-review-badge">
+            Human review required for saving &amp; repairs
+          </span>
+        </div>
+        <p className="feature-card-body">
+          Signed push and pull request webhooks automatically run safe policy checks, code
+          analysis, smart regression selection, worker execution, and PR status/Checks updates.
+          Generated test saving and repairs always remain gated by human review.
+        </p>
+        <div className="invite-form-grid">
+          <input
+            type="text"
+            className="auth-input"
+            placeholder="Branch (e.g. main)"
+            aria-label="Pipeline branch"
+            value={pipelineBranchInput}
+            data-testid="pipeline-branch-input"
+            onChange={(event) => setPipelineBranchInput(event.target.value)}
+          />
+          <input
+            type="number"
+            min="1"
+            className="auth-input"
+            placeholder="PR # (optional)"
+            aria-label="Pipeline pull request number"
+            value={pipelinePrInput}
+            data-testid="pipeline-pr-input"
+            onChange={(event) => setPipelinePrInput(event.target.value)}
+          />
+          <select
+            className="auth-input role-select"
+            aria-label="Pipeline environment"
+            value={pipelineEnvInput}
+            data-testid="pipeline-env-select"
+            onChange={(event) => setPipelineEnvInput(event.target.value as PipelineEnvironment)}
+          >
+            <option value="ci">ci</option>
+            <option value="staging">staging</option>
+            <option value="production">production (safe passive only)</option>
+          </select>
+          <button
+            type="button"
+            className="cta-button cta-button--primary"
+            disabled={isRunningPipeline}
+            data-testid="run-pipeline-button"
+            onClick={() => void handleRunPipeline()}
+          >
+            {isRunningPipeline ? 'Running Pipeline...' : 'Run Quality Pipeline'}
+          </button>
+        </div>
+        {pipelineNotice && (
+          <div className="auth-alert auth-alert--success" role="status" data-testid="pipeline-notice">
+            <span>{pipelineNotice}</span>
+          </div>
+        )}
+        {pipelineError && (
+          <p className="status-error-text" data-testid="pipeline-error">
+            {pipelineError}
+          </p>
+        )}
+        {pipelineRuns.length === 0 ? (
+          <p className="feature-card-body" data-testid="pipeline-runs-empty">
+            No pipeline runs recorded yet. Trigger a run above or send a signed push/PR webhook.
+          </p>
+        ) : (
+          <ul className="org-list" data-testid="pipeline-runs-list">
+            {pipelineRuns.map((run) => (
+              <li key={run.id} className="org-list-row" data-testid={`pipeline-run-row-${run.id}`}>
+                <div>
+                  <div className="hero-badge-row">
+                    <span
+                      className={
+                        run.status === 'completed'
+                          ? 'status-pill status-pill--ok'
+                          : run.status === 'failed' || run.status === 'blocked'
+                            ? 'status-pill status-pill--error'
+                            : 'status-pill status-pill--loading'
+                      }
+                    >
+                      {run.status}
+                    </span>
+                    <span className="badge">{run.triggerType}</span>
+                    <span className="badge">{run.eventType}</span>
+                    <code>{run.branch}</code>
+                    {run.prNumber && <span className="badge">PR #{run.prNumber}</span>}
+                    <span className="badge">env: {run.environment}</span>
+                    <span className="badge">mode: {run.safetyPolicy.safeMode}</span>
+                  </div>
+                  <div className="hero-badge-row">
+                    {run.stages.map((stage) => (
+                      <span key={`${run.id}-${stage.name}`} className="badge">
+                        {stage.name}: {stage.status}
+                      </span>
+                    ))}
+                  </div>
+                  <p className="feature-card-body">
+                    Selected {run.summary.selectedTestsCount}/{run.summary.fullSuiteCount} test(s)
+                    · auto-saved tests: {run.humanReviewGates.autoSavedTests} · auto-applied
+                    repairs: {run.humanReviewGates.autoAppliedRepairs}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ul>
         )}
       </article>
 
