@@ -31,6 +31,7 @@ const healthyPayload = {
   service: 'api',
   env: 'development',
   timestamp: '2026-12-31T10:00:00.000Z',
+  uptimeSeconds: 42,
   database: {
     status: 'ok',
     latencyMs: 4,
@@ -47,6 +48,19 @@ const healthyPayload = {
       latest: '0001_initial_auth_and_orgs.sql',
     },
   },
+  cache: {
+    status: 'ok',
+    type: 'redis',
+    latencyMs: 2,
+    response: 'PONG',
+  },
+  storage: {
+    status: 'ok',
+    type: 'filesystem',
+    path: '/tmp/teatpilot-artifacts',
+    writable: true,
+    latencyMs: 1,
+  },
   rbac: {
     status: 'ok',
     roles: ['admin', 'developer', 'qa_engineer', 'viewer'],
@@ -58,6 +72,22 @@ const healthyPayload = {
     },
     organizationHeader: 'x-organization-id',
     tenantIsolationEnforced: true,
+  },
+  monitoring: {
+    status: 'ok',
+    totalRequests: 14,
+    totalErrors: 0,
+    errorRatePercent: 0,
+    activeAlerts: 0,
+    registeredHooks: 1,
+    uptimeSeconds: 42,
+  },
+  secrets: {
+    status: 'ok',
+    source: 'environment',
+    loadedCount: 3,
+    requiredCount: 3,
+    missingRequired: [],
   },
 };
 
@@ -167,10 +197,20 @@ describe('App', () => {
       );
       expect(screen.getByTestId('rbac-org-header')).toHaveTextContent('x-organization-id');
       expect(screen.getByTestId('rbac-isolation')).toHaveTextContent('Enabled');
+      expect(screen.getByTestId('cache-status')).toHaveTextContent('Connected');
+      expect(screen.getByTestId('cache-response')).toHaveTextContent('PONG');
+      expect(screen.getByTestId('cache-latency')).toHaveTextContent('2 ms');
+      expect(screen.getByTestId('storage-status')).toHaveTextContent('Writable');
+      expect(screen.getByTestId('storage-writable')).toHaveTextContent('Yes');
+      expect(screen.getByTestId('storage-path')).toHaveTextContent('/tmp/teatpilot-artifacts');
+      expect(screen.getByTestId('monitoring-status')).toHaveTextContent('Healthy');
+      expect(screen.getByTestId('monitoring-requests')).toHaveTextContent('14');
+      expect(screen.getByTestId('monitoring-errors')).toHaveTextContent('0');
+      expect(screen.getByTestId('secrets-status')).toHaveTextContent('3 loaded (ok)');
     });
   });
 
-  it('displays degraded PostgreSQL error details from 503 response', async () => {
+  it('displays degraded PostgreSQL, cache, and storage error details from 503 response', async () => {
     mockFetchByUrl({
       healthResponse: () =>
         new Response(
@@ -184,6 +224,20 @@ describe('App', () => {
               latencyMs: 15,
               error: 'connect ECONNREFUSED postgres:5432',
             },
+            cache: {
+              status: 'error',
+              type: 'redis',
+              latencyMs: 10,
+              error: 'connect ECONNREFUSED redis:6379',
+            },
+            storage: {
+              status: 'error',
+              type: 'filesystem',
+              path: '/tmp/teatpilot-artifacts',
+              writable: false,
+              latencyMs: 1,
+              error: 'EACCES: permission denied',
+            },
           }),
           { status: 503 },
         ),
@@ -195,6 +249,10 @@ describe('App', () => {
       expect(screen.getByTestId('database-status')).toHaveTextContent('Unavailable');
       expect(screen.getByTestId('migrations-status')).toHaveTextContent('Unavailable');
       expect(screen.getByTestId('database-error')).toHaveTextContent('ECONNREFUSED');
+      expect(screen.getByTestId('cache-status')).toHaveTextContent('Unavailable');
+      expect(screen.getByTestId('cache-error')).toHaveTextContent('redis:6379');
+      expect(screen.getByTestId('storage-status')).toHaveTextContent('Unavailable');
+      expect(screen.getByTestId('storage-error')).toHaveTextContent('EACCES');
     });
   });
 

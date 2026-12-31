@@ -35,6 +35,84 @@ echo "${api_body}" | grep -q '"rbac":{"status":"ok"' || {
   echo "FAIL: API health rbac status not ok: ${api_body}" >&2
   exit 1
 }
+echo "${api_body}" | grep -q '"cache":{"status":"ok"' || {
+  echo "FAIL: API health cache check not ok: ${api_body}" >&2
+  exit 1
+}
+echo "${api_body}" | grep -q '"storage":{"status":"ok"' || {
+  echo "FAIL: API health storage check not ok: ${api_body}" >&2
+  exit 1
+}
+echo "${api_body}" | grep -q '"monitoring":{"status":"ok"' || {
+  echo "FAIL: API health monitoring status not ok: ${api_body}" >&2
+  exit 1
+}
+echo "${api_body}" | grep -q '"secrets":{"status":"ok"' || {
+  echo "FAIL: API health secrets status not ok: ${api_body}" >&2
+  exit 1
+}
+
+echo "Checking request ID header and structured error envelope..."
+health_headers="$(curl -fsSI --max-time 10 "${API_URL%/}/api/v1/health")"
+echo "${health_headers}" | grep -qi '^x-request-id:' || {
+  echo "FAIL: API health response missing X-Request-Id header: ${health_headers}" >&2
+  exit 1
+}
+
+not_found_resp="$(curl -sS --max-time 10 -w $'\n%{http_code}' "${API_URL%/}/api/v1/smoke-missing-route")"
+not_found_code="$(echo "${not_found_resp}" | tail -n 1)"
+not_found_body="$(echo "${not_found_resp}" | sed '$d')"
+if [[ "${not_found_code}" != "404" ]]; then
+  echo "FAIL: expected 404 from missing route, got ${not_found_code}: ${not_found_body}" >&2
+  exit 1
+fi
+echo "${not_found_body}" | grep -q '"statusCode":404' || {
+  echo "FAIL: 404 response missing structured statusCode: ${not_found_body}" >&2
+  exit 1
+}
+echo "${not_found_body}" | grep -q '"requestId":"' || {
+  echo "FAIL: 404 response missing requestId: ${not_found_body}" >&2
+  exit 1
+}
+
+echo "Checking API cache health at ${API_URL}/api/v1/health/cache..."
+cache_body="$(curl -fsS --max-time 10 "${API_URL%/}/api/v1/health/cache")"
+echo "${cache_body}" | grep -q '"status":"ok"' || {
+  echo "FAIL: API cache health payload unexpected: ${cache_body}" >&2
+  exit 1
+}
+echo "${cache_body}" | grep -q '"response":"PONG"' || {
+  echo "FAIL: API cache health missing PONG: ${cache_body}" >&2
+  exit 1
+}
+
+echo "Checking API storage health at ${API_URL}/api/v1/health/storage..."
+storage_body="$(curl -fsS --max-time 10 "${API_URL%/}/api/v1/health/storage")"
+echo "${storage_body}" | grep -q '"status":"ok"' || {
+  echo "FAIL: API storage health payload unexpected: ${storage_body}" >&2
+  exit 1
+}
+echo "${storage_body}" | grep -q '"writable":true' || {
+  echo "FAIL: API storage health not writable: ${storage_body}" >&2
+  exit 1
+}
+
+echo "Checking API metrics at ${API_URL}/api/v1/metrics..."
+metrics_body="$(curl -fsS --max-time 10 "${API_URL%/}/api/v1/metrics")"
+echo "${metrics_body}" | grep -q '"status":"ok"' || {
+  echo "FAIL: API metrics payload unexpected: ${metrics_body}" >&2
+  exit 1
+}
+echo "${metrics_body}" | grep -q '"totalRequests":' || {
+  echo "FAIL: API metrics missing totalRequests: ${metrics_body}" >&2
+  exit 1
+}
+
+prom_body="$(curl -fsS --max-time 10 "${API_URL%/}/api/v1/metrics/prometheus")"
+echo "${prom_body}" | grep -q 'teatpilot_http_requests_total' || {
+  echo "FAIL: Prometheus metrics missing teatpilot_http_requests_total: ${prom_body}" >&2
+  exit 1
+}
 
 echo "Checking RBAC policy endpoint at ${API_URL}/api/v1/rbac/roles..."
 rbac_roles_body="$(curl -fsS --max-time 10 "${API_URL%/}/api/v1/rbac/roles")"

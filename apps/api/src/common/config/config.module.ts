@@ -1,7 +1,9 @@
-import { Module } from '@nestjs/common';
+import { Global, Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { validateEnv } from './env.schema';
+import { SecretsService } from './secrets';
 
+@Global()
 @Module({
   imports: [
     ConfigModule.forRoot({
@@ -10,6 +12,7 @@ import { validateEnv } from './env.schema';
       validate: validateEnv,
     }),
   ],
-  exports: [ConfigModule],
+  providers: [SecretsService],
+  exports: [ConfigModule, SecretsService],
 })
 export class AppConfigModule {}

@@ -229,13 +229,53 @@ interface RbacStatusPayload {
   tenantIsolationEnforced: boolean;
 }
 
+interface CacheHealthPayload {
+  status: 'ok' | 'error';
+  type: 'redis';
+  latencyMs?: number;
+  response?: string;
+  error?: string;
+}
+
+interface StorageHealthPayload {
+  status: 'ok' | 'error';
+  type: 'filesystem';
+  path?: string;
+  writable?: boolean;
+  latencyMs?: number;
+  error?: string;
+}
+
+interface MonitoringSummaryPayload {
+  status: 'ok';
+  totalRequests: number;
+  totalErrors: number;
+  errorRatePercent: number;
+  activeAlerts: number;
+  registeredHooks: number;
+  uptimeSeconds: number;
+}
+
+interface SecretsStatusSummaryPayload {
+  status: 'ok' | 'error';
+  source: 'environment';
+  loadedCount: number;
+  requiredCount: number;
+  missingRequired: string[];
+}
+
 interface ApiHealthPayload {
   status?: 'ok' | 'error';
   service?: string;
   env?: string;
   timestamp?: string;
+  uptimeSeconds?: number;
   database?: DatabaseHealthPayload;
+  cache?: CacheHealthPayload;
+  storage?: StorageHealthPayload;
   rbac?: RbacStatusPayload;
+  monitoring?: MonitoringSummaryPayload;
+  secrets?: SecretsStatusSummaryPayload;
 }
 
 const THEME_STORAGE_KEY = 'tesypilot-theme';
@@ -860,6 +900,12 @@ export function App() {
   const db = health?.database;
   const dbState: ConnectionState =
     apiStatus === 'loading' ? 'loading' : db?.status === 'ok' ? 'connected' : 'unavailable';
+  const cache = health?.cache;
+  const cacheState: ConnectionState =
+    apiStatus === 'loading' ? 'loading' : cache?.status === 'ok' ? 'connected' : 'unavailable';
+  const storage = health?.storage;
+  const storageState: ConnectionState =
+    apiStatus === 'loading' ? 'loading' : storage?.status === 'ok' ? 'connected' : 'unavailable';
   const migrationSummary = getMigrationSummary(dbState, db);
   const activeModule = MODULE_BY_PATH.get(route) ?? null;
 
@@ -1313,6 +1359,162 @@ export function App() {
                             ? health.rbac.tenantIsolationEnforced
                               ? 'Enabled'
                               : 'Disabled'
+                            : '—'}
+                        </dd>
+                      </div>
+                    </dl>
+                  </article>
+
+                  <article className="status-card" data-testid="cache-status-card">
+                    <div className="status-card-header">
+                      <h3 className="feature-card-title">Redis Cache</h3>
+                      <span
+                        className={pillClass(
+                          cacheState === 'connected'
+                            ? 'ok'
+                            : cacheState === 'unavailable'
+                              ? 'error'
+                              : 'loading',
+                        )}
+                        data-testid="cache-status"
+                      >
+                        {cacheState === 'connected'
+                          ? 'Connected'
+                          : cacheState === 'unavailable'
+                            ? 'Unavailable'
+                            : 'Checking...'}
+                      </span>
+                    </div>
+                    <dl className="status-meta">
+                      <div className="status-meta-row">
+                        <dt>Engine</dt>
+                        <dd data-testid="cache-type">{cache?.type ?? 'redis'}</dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Response</dt>
+                        <dd data-testid="cache-response">{cache?.response ?? '—'}</dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Latency</dt>
+                        <dd data-testid="cache-latency">
+                          {typeof cache?.latencyMs === 'number' ? `${cache.latencyMs} ms` : '—'}
+                        </dd>
+                      </div>
+                    </dl>
+                    {cache?.error && (
+                      <p className="status-error-text" data-testid="cache-error">
+                        {cache.error}
+                      </p>
+                    )}
+                  </article>
+
+                  <article className="status-card" data-testid="storage-status-card">
+                    <div className="status-card-header">
+                      <h3 className="feature-card-title">Artifact Storage</h3>
+                      <span
+                        className={pillClass(
+                          storageState === 'connected'
+                            ? 'ok'
+                            : storageState === 'unavailable'
+                              ? 'error'
+                              : 'loading',
+                        )}
+                        data-testid="storage-status"
+                      >
+                        {storageState === 'connected'
+                          ? 'Writable'
+                          : storageState === 'unavailable'
+                            ? 'Unavailable'
+                            : 'Checking...'}
+                      </span>
+                    </div>
+                    <dl className="status-meta">
+                      <div className="status-meta-row">
+                        <dt>Backend</dt>
+                        <dd data-testid="storage-type">{storage?.type ?? 'filesystem'}</dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Path</dt>
+                        <dd data-testid="storage-path">{storage?.path ?? '—'}</dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Writable</dt>
+                        <dd data-testid="storage-writable">
+                          {typeof storage?.writable === 'boolean'
+                            ? storage.writable
+                              ? 'Yes'
+                              : 'No'
+                            : '—'}
+                        </dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Latency</dt>
+                        <dd data-testid="storage-latency">
+                          {typeof storage?.latencyMs === 'number'
+                            ? `${storage.latencyMs} ms`
+                            : '—'}
+                        </dd>
+                      </div>
+                    </dl>
+                    {storage?.error && (
+                      <p className="status-error-text" data-testid="storage-error">
+                        {storage.error}
+                      </p>
+                    )}
+                  </article>
+
+                  <article className="status-card" data-testid="monitoring-status-card">
+                    <div className="status-card-header">
+                      <h3 className="feature-card-title">Observability &amp; Secrets</h3>
+                      <span
+                        className={pillClass(
+                          apiStatus === 'loading'
+                            ? 'loading'
+                            : health?.monitoring?.status === 'ok' &&
+                                health?.secrets?.status === 'ok'
+                              ? 'ok'
+                              : 'error',
+                        )}
+                        data-testid="monitoring-status"
+                      >
+                        {apiStatus === 'loading'
+                          ? 'Checking...'
+                          : health?.monitoring?.status === 'ok' &&
+                              health?.secrets?.status === 'ok'
+                            ? 'Healthy'
+                            : 'Degraded'}
+                      </span>
+                    </div>
+                    <dl className="status-meta">
+                      <div className="status-meta-row">
+                        <dt>HTTP Requests</dt>
+                        <dd data-testid="monitoring-requests">
+                          {typeof health?.monitoring?.totalRequests === 'number'
+                            ? health.monitoring.totalRequests
+                            : '—'}
+                        </dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>5xx Errors</dt>
+                        <dd data-testid="monitoring-errors">
+                          {typeof health?.monitoring?.totalErrors === 'number'
+                            ? health.monitoring.totalErrors
+                            : '—'}
+                        </dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Active Alerts</dt>
+                        <dd data-testid="monitoring-alerts">
+                          {typeof health?.monitoring?.activeAlerts === 'number'
+                            ? health.monitoring.activeAlerts
+                            : '—'}
+                        </dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Secrets ({health?.secrets?.source ?? 'environment'})</dt>
+                        <dd data-testid="secrets-status">
+                          {health?.secrets
+                            ? `${health.secrets.loadedCount} loaded (${health.secrets.status})`
                             : '—'}
                         </dd>
                       </div>

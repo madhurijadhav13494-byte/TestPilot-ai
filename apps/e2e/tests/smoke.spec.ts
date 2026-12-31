@@ -28,6 +28,11 @@ test.describe('TesyPilot AI platform smoke', () => {
     await expect(page.getByTestId('rbac-roles')).toHaveText('Admin, Developer, QA Engineer, Viewer');
     await expect(page.getByTestId('rbac-org-header')).toHaveText('x-organization-id');
     await expect(page.getByTestId('rbac-isolation')).toHaveText('Enabled');
+    await expect(page.getByTestId('cache-status')).toHaveText('Connected');
+    await expect(page.getByTestId('cache-response')).toHaveText('PONG');
+    await expect(page.getByTestId('storage-status')).toHaveText('Writable');
+    await expect(page.getByTestId('storage-writable')).toHaveText('Yes');
+    await expect(page.getByTestId('monitoring-status')).toHaveText('Healthy');
   });
 
   test('navigates between module empty pages through the sidebar layout shell', async ({
@@ -166,6 +171,7 @@ test.describe('TesyPilot AI platform smoke', () => {
     const apiHealthUrl = apiBaseUrl ? `${apiBaseUrl}/api/v1/health` : '/api/v1/health';
     const apiHealthResponse = await request.get(apiHealthUrl);
     expect(apiHealthResponse.ok()).toBe(true);
+    expect(apiHealthResponse.headers()['x-request-id']).toBeTruthy();
     const apiHealth = await apiHealthResponse.json();
     expect(apiHealth).toMatchObject({
       status: 'ok',
@@ -178,15 +184,75 @@ test.describe('TesyPilot AI platform smoke', () => {
           pendingCount: 0,
         },
       },
+      cache: {
+        status: 'ok',
+        type: 'redis',
+        response: 'PONG',
+      },
+      storage: {
+        status: 'ok',
+        type: 'filesystem',
+        writable: true,
+      },
       rbac: {
         status: 'ok',
         roles: ['admin', 'developer', 'qa_engineer', 'viewer'],
         organizationHeader: 'x-organization-id',
         tenantIsolationEnforced: true,
       },
+      monitoring: {
+        status: 'ok',
+      },
+      secrets: {
+        status: 'ok',
+        source: 'environment',
+        missingRequired: [],
+      },
     });
     expect(typeof apiHealth.env).toBe('string');
     expect(typeof apiHealth.timestamp).toBe('string');
+
+    const cacheHealthUrl = apiBaseUrl
+      ? `${apiBaseUrl}/api/v1/health/cache`
+      : '/api/v1/health/cache';
+    const cacheHealthResponse = await request.get(cacheHealthUrl);
+    expect(cacheHealthResponse.ok()).toBe(true);
+    expect(await cacheHealthResponse.json()).toMatchObject({
+      status: 'ok',
+      type: 'redis',
+      response: 'PONG',
+    });
+
+    const storageHealthUrl = apiBaseUrl
+      ? `${apiBaseUrl}/api/v1/health/storage`
+      : '/api/v1/health/storage';
+    const storageHealthResponse = await request.get(storageHealthUrl);
+    expect(storageHealthResponse.ok()).toBe(true);
+    expect(await storageHealthResponse.json()).toMatchObject({
+      status: 'ok',
+      type: 'filesystem',
+      writable: true,
+    });
+
+    const metricsUrl = apiBaseUrl ? `${apiBaseUrl}/api/v1/metrics` : '/api/v1/metrics';
+    const metricsResponse = await request.get(metricsUrl);
+    expect(metricsResponse.ok()).toBe(true);
+    const metricsBody = await metricsResponse.json();
+    expect(metricsBody).toMatchObject({ status: 'ok' });
+    expect(metricsBody.http.totalRequests).toBeGreaterThan(0);
+
+    const notFoundUrl = apiBaseUrl
+      ? `${apiBaseUrl}/api/v1/does-not-exist-check`
+      : '/api/v1/does-not-exist-check';
+    const notFoundResponse = await request.get(notFoundUrl);
+    expect(notFoundResponse.status()).toBe(404);
+    const notFoundBody = await notFoundResponse.json();
+    expect(notFoundBody).toMatchObject({
+      statusCode: 404,
+      path: '/api/v1/does-not-exist-check',
+    });
+    expect(typeof notFoundBody.requestId).toBe('string');
+    expect(typeof notFoundBody.timestamp).toBe('string');
 
     const rbacRolesUrl = apiBaseUrl
       ? `${apiBaseUrl}/api/v1/rbac/roles`

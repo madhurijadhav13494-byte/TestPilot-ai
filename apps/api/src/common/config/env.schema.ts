@@ -50,6 +50,7 @@ export const envSchema = z.object({
   DATABASE_RUN_MIGRATIONS: booleanString(true),
   DATABASE_MIGRATIONS_DIR: optionalNonEmptyString,
   REDIS_URL: urlWithProtocols(['redis:', 'rediss:'], 'REDIS_URL'),
+  REDIS_HEALTH_TIMEOUT_MS: z.coerce.number().int().min(100).max(30000).default(2000),
   SESSION_SECRET: z.string().min(32, 'SESSION_SECRET must be at least 32 characters long'),
   GITHUB_CLIENT_ID: optionalNonEmptyString,
   GITHUB_CLIENT_SECRET: optionalNonEmptyString,
@@ -62,6 +63,10 @@ export const envSchema = z.object({
   WORKER_TIMEOUT_MS: z.coerce.number().int().min(1000).max(3600000).default(300000),
   WORKER_MEMORY_MB: z.coerce.number().int().min(64).max(16384).default(512),
   ARTIFACTS_DIR: z.string().trim().min(1).default('./artifacts'),
+  ALERT_WEBHOOK_URL: z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    urlWithProtocols(['http:', 'https:'], 'ALERT_WEBHOOK_URL').optional(),
+  ),
 });
 
 export type EnvConfig = z.infer<typeof envSchema>;

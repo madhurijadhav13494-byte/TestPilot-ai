@@ -1,10 +1,9 @@
 import { HttpStatus } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import type { Response } from 'express';
 import { AppController } from './app.controller';
-import { EnvConfig } from './common/config';
-import { DatabaseHealthStatus, DatabaseService } from './common/database';
-import { ORGANIZATION_ID_HEADER, ORGANIZATION_ROLES, ROLE_LABELS, RbacService } from './common/rbac';
+import { DatabaseHealthStatus } from './common/database';
+import { HealthResponse, HealthService } from './common/health';
+import { ORGANIZATION_ID_HEADER, ORGANIZATION_ROLES, ROLE_LABELS } from './common/rbac';
 
 function createMockResponse() {
   const res = {
@@ -35,63 +34,90 @@ describe('AppController', () => {
     },
   };
 
-  const rbacStatus = {
-    status: 'ok' as const,
-    roles: ORGANIZATION_ROLES,
-    roleLabels: ROLE_LABELS,
-    organizationHeader: ORGANIZATION_ID_HEADER,
-    tenantIsolationEnforced: true as const,
+  const healthyPayload: HealthResponse = {
+    status: 'ok',
+    service: 'api',
+    env: 'test',
+    timestamp: '2026-12-31T10:00:00.000Z',
+    uptimeSeconds: 12,
+    database: healthyDatabase,
+    cache: {
+      status: 'ok',
+      type: 'redis',
+      latencyMs: 2,
+      response: 'PONG',
+    },
+    storage: {
+      status: 'ok',
+      type: 'filesystem',
+      path: '/tmp/teatpilot-artifacts',
+      writable: true,
+      latencyMs: 1,
+    },
+    rbac: {
+      status: 'ok',
+      roles: ORGANIZATION_ROLES,
+      roleLabels: ROLE_LABELS,
+      organizationHeader: ORGANIZATION_ID_HEADER,
+      tenantIsolationEnforced: true,
+    },
+    monitoring: {
+      status: 'ok',
+      totalRequests: 10,
+      totalErrors: 0,
+      errorRatePercent: 0,
+      activeAlerts: 0,
+      registeredHooks: 1,
+      uptimeSeconds: 12,
+    },
+    secrets: {
+      status: 'ok',
+      source: 'environment',
+      loadedCount: 3,
+      requiredCount: 3,
+      missingRequired: [],
+    },
   };
 
-  const createRbacService = () =>
-    ({
-      getStatus: vi.fn(() => rbacStatus),
-    }) as unknown as RbacService;
-
-  it('returns healthy status payload with environment, database migrations, and rbac status', async () => {
-    const configService = new ConfigService<EnvConfig, true>({ NODE_ENV: 'test' } as EnvConfig);
-    const databaseService = {
-      checkHealth: vi.fn(async () => healthyDatabase),
-    } as unknown as DatabaseService;
-    const controller = new AppController(configService, databaseService, createRbacService());
+  it('delegates /health to HealthService and returns 200 when healthy', async () => {
+    const healthService = {
+      getHealth: vi.fn(async () => healthyPayload),
+      checkDatabase: vi.fn(async () => healthyDatabase),
+    } as unknown as HealthService;
+    const controller = new AppController(healthService);
     const res = createMockResponse();
 
     const result = await controller.getHealth(res);
     expect(res.status).toHaveBeenCalledWith(HttpStatus.OK);
-    expect(result.status).toBe('ok');
-    expect(result.service).toBe('api');
-    expect(result.env).toBe('test');
-    expect(typeof result.timestamp).toBe('string');
-    expect(result.database).toEqual(healthyDatabase);
-    expect(result.rbac).toEqual(rbacStatus);
+    expect(result).toEqual(healthyPayload);
   });
 
-  it('returns 503 when PostgreSQL is unavailable', async () => {
-    const configService = new ConfigService<EnvConfig, true>({ NODE_ENV: 'test' } as EnvConfig);
-    const failedDatabase: DatabaseHealthStatus = {
+  it('returns 503 when HealthService reports error status', async () => {
+    const failedPayload: HealthResponse = {
+      ...healthyPayload,
       status: 'error',
-      latencyMs: 12,
-      error: 'connect ECONNREFUSED postgres:5432',
+      database: {
+        status: 'error',
+        latencyMs: 12,
+        error: 'connect ECONNREFUSED postgres:5432',
+      },
     };
-    const databaseService = {
-      checkHealth: vi.fn(async () => failedDatabase),
-    } as unknown as DatabaseService;
-    const controller = new AppController(configService, databaseService, createRbacService());
+    const healthService = {
+      getHealth: vi.fn(async () => failedPayload),
+    } as unknown as HealthService;
+    const controller = new AppController(healthService);
     const res = createMockResponse();
 
     const result = await controller.getHealth(res);
     expect(res.status).toHaveBeenCalledWith(HttpStatus.SERVICE_UNAVAILABLE);
-    expect(result.status).toBe('error');
-    expect(result.database).toEqual(failedDatabase);
-    expect(result.rbac).toEqual(rbacStatus);
+    expect(result).toEqual(failedPayload);
   });
 
   it('returns dedicated database health status for /health/database', async () => {
-    const configService = new ConfigService<EnvConfig, true>({ NODE_ENV: 'test' } as EnvConfig);
-    const databaseService = {
-      checkHealth: vi.fn(async () => healthyDatabase),
-    } as unknown as DatabaseService;
-    const controller = new AppController(configService, databaseService, createRbacService());
+    const healthService = {
+      checkDatabase: vi.fn(async () => healthyDatabase),
+    } as unknown as HealthService;
+    const controller = new AppController(healthService);
     const res = createMockResponse();
 
     const result = await controller.getDatabaseHealth(res);

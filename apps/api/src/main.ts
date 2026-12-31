@@ -3,10 +3,17 @@ import { NestFactory } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { AppModule } from './app.module';
 import { EnvConfig } from './common/config';
+import { createRequestContextMiddleware, StructuredLoggerService } from './common/logging';
+import { MetricsService } from './common/monitoring';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  const logger = app.get(StructuredLoggerService);
+  const metrics = app.get(MetricsService);
   const config = app.get(ConfigService<EnvConfig, true>);
+
+  app.useLogger(logger);
+  app.use(createRequestContextMiddleware(logger, metrics));
 
   const apiPrefix = config.get('API_PREFIX', { infer: true });
   const corsOrigin = config.get('CORS_ORIGIN', { infer: true });
@@ -16,10 +23,16 @@ async function bootstrap() {
   app.enableCors({
     origin: corsOrigin,
     credentials: true,
+    exposedHeaders: ['X-Request-Id'],
   });
   app.enableShutdownHooks();
 
   await app.listen(port, '0.0.0.0');
+  logger.info(
+    `API server listening on 0.0.0.0:${port}/${apiPrefix}`,
+    { port, apiPrefix, env: config.get('NODE_ENV', { infer: true }) },
+    'Bootstrap',
+  );
 }
 
 void bootstrap();
