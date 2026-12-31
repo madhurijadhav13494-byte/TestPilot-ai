@@ -831,7 +831,51 @@ if [[ "${foreign_exec_code}" != "404" ]]; then
   exit 1
 fi
 
-# TEA-17: API testing endpoints (T089-T092) + cross-org isolation
+# TEA-17: API testing endpoints (T089-T092) + TEA-23 capabilities, discovery, GraphQL roadmap + cross-org isolation
+api_caps_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/api-tests/capabilities")"
+echo "${api_caps_body}" | grep -q '"status":"implemented"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: API testing capabilities missing implemented REST status: ${api_caps_body}" >&2
+  exit 1
+}
+echo "${api_caps_body}" | grep -q '"status":"future_enhancement"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: API testing capabilities missing GraphQL future_enhancement status: ${api_caps_body}" >&2
+  exit 1
+}
+api_discover_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"openApiSpec":{"openapi":"3.0.3","info":{"title":"Smoke API","version":"1.0.0"},"paths":{"/api/v1/smoke":{"get":{"summary":"Smoke check","responses":{"200":{"description":"ok"}}}}}}}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/api-tests/discover")"
+api_discover_code="$(echo "${api_discover_resp}" | tail -n 1)"
+api_discover_body="$(echo "${api_discover_resp}" | sed '$d')"
+if [[ "${api_discover_code}" != "200" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 200 from API endpoint discovery, got ${api_discover_code}: ${api_discover_body}" >&2
+  exit 1
+fi
+echo "${api_discover_body}" | grep -q '"/api/v1/smoke"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: API endpoint discovery missing /api/v1/smoke: ${api_discover_body}" >&2
+  exit 1
+}
+graphql_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"protocol":"graphql"}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/api-tests")"
+graphql_code="$(echo "${graphql_resp}" | tail -n 1)"
+graphql_body="$(echo "${graphql_resp}" | sed '$d')"
+if [[ "${graphql_code}" != "501" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 501 for GraphQL future enhancement, got ${graphql_code}: ${graphql_body}" >&2
+  exit 1
+fi
+echo "${graphql_body}" | grep -q '"status":"future_enhancement"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: GraphQL 501 response missing future_enhancement status: ${graphql_body}" >&2
+  exit 1
+}
 api_test_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
   -X POST -H 'Content-Type: application/json' \
   -d '{"slaThresholdMs":250,"openApiSpec":{"openapi":"3.0.3","info":{"title":"Smoke API","version":"1.0.0"},"paths":{"/api/v1/smoke":{"get":{"summary":"Smoke check","responses":{"200":{"description":"ok"}}}}}},"observations":[{"method":"GET","path":"/api/v1/smoke","statusCode":200,"responseHeaders":{"content-type":"application/json"},"responseBody":{"status":"ok"},"durationMs":28}]}' \

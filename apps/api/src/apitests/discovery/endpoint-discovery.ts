@@ -64,6 +64,26 @@ function normalizeSchema(raw: unknown, rootDoc: Record<string, unknown>): JsonSc
   return schema;
 }
 
+export function isGraphQlSpecInput(input: unknown): boolean {
+  if (typeof input === 'string') {
+    const trimmed = input.trim();
+    if (!trimmed) return false;
+    return (
+      /\btype\s+(Query|Mutation|Subscription)\s*\{/m.test(trimmed) ||
+      /\bschema\s*\{[^}]*\bquery\s*:/m.test(trimmed) ||
+      /\b(query|mutation)\s+\w*\s*(\([^)]*\))?\s*\{/m.test(trimmed)
+    );
+  }
+  if (isRecord(input)) {
+    if (input.protocol === 'graphql' || input.graphql === true) return true;
+    if (typeof input.query === 'string' && !('openapi' in input) && !('swagger' in input)) {
+      return true;
+    }
+    if (isRecord(input.__schema)) return true;
+  }
+  return false;
+}
+
 export function importOpenApiSpec(input: unknown): OpenApiImportResult {
   let doc: unknown = input;
   if (typeof input === 'string') {

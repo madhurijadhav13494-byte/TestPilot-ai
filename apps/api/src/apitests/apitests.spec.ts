@@ -1,10 +1,14 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException, NotImplementedException } from '@nestjs/common';
 import type { QueryResult, QueryResultRow } from 'pg';
 import { describe, expect, it } from 'vitest';
 import type { DatabaseService } from '../common/database';
 import { OrganizationsService } from '../organizations';
 import { ApiTestsService } from './apitests.service';
-import { discoverEndpointsFromSource, importOpenApiSpec } from './discovery';
+import {
+  discoverEndpointsFromSource,
+  importOpenApiSpec,
+  isGraphQlSpecInput,
+} from './discovery';
 import { buildApiTestReport } from './report';
 import { validateEndpoint } from './validation';
 
@@ -254,6 +258,120 @@ describe('API Testing Engine (T089-T092)', () => {
     // Falls back to real stored repository analysis endpoints when no spec supplied
     const analysisRun = await service.runApiTests(USER_ADMIN_A, REPO_A, {});
     expect(analysisRun.sourceType).toBe('analysis');
+    expect(analysisRun.protocol).toBe('rest');
+    expect(analysisRun.roadmap.graphql.status).toBe('future_enhancement');
+    expect(analysisRun.roadmap.graphql.supported).toBe(false);
     expect(analysisRun.endpoints[0].path).toBe('/api/v1/health');
+  });
+
+  it('validates parameter types and required request headers (TEA-23)', () => {
+    const endpoint = importOpenApiSpec({
+      openapi: '3.0.3',
+      info: { title: 'Typed Params API', version: '1.0.0' },
+      paths: {
+        '/items/{itemId}': {
+          post: {
+            parameters: [
+              { name: 'itemId', in: 'path', required: true, schema: { type: 'integer' } },
+              { name: 'x-trace-id', in: 'header', required: true, schema: { type: 'string' } },
+            ],
+            requestBody: {
+              content: {
+                'application/json': {
+                  schema: { type: 'object', required: ['name'] },
+                },
+              },
+            },
+            responses: { '201': { description: 'Created' } },
+          },
+        },
+      },
+    }).endpoints[0];
+
+    const failed = validateEndpoint(endpoint, {
+      method: 'POST',
+      path: '/items/{itemId}',
+      requestParams: { itemId: 'not-an-int' },
+      requestHeaders: { 'x-trace-id': 'trace-1' },
+      statusCode: 201,
+      responseHeaders: { 'content-type': 'application/json' },
+      responseBody: { ok: true },
+      durationMs: 18,
+    });
+
+    const paramCheck = failed.checks.find((c) => c.category === 'parameter');
+    expect(paramCheck?.passed).toBe(false);
+    expect(paramCheck?.message).toContain('expected integer');
+
+    const headerCheck = failed.checks.find((c) => c.category === 'header');
+    expect(headerCheck?.passed).toBe(false);
+    expect(headerCheck?.message).toContain('Content-Type');
+  });
+
+  it('exposes REST capabilities, discovers endpoints, and marks GraphQL as future enhancement (TEA-23)', async () => {
+    const members = [
+      { organization_id: ORG_A, user_id: USER_ADMIN_A, role: 'admin' },
+      { organization_id: ORG_B, user_id: USER_ADMIN_B, role: 'admin' },
+    ];
+    const db = {
+      query: async <T extends QueryResultRow = QueryResultRow>(
+        text: string,
+        values: unknown[] = [],
+      ): Promise<QueryResult<T>> => {
+        const sql = text.replace(/\s+/g, ' ').trim();
+        if (sql.startsWith('SELECT om.role FROM organization_members')) {
+          const m = members.find((r) => r.organization_id === values[0] && r.user_id === values[1]);
+          return makeResult((m ? [{ role: m.role }] : []) as unknown as T[]);
+        }
+        if (sql.startsWith('SELECT id, organization_id, full_name FROM repositories')) {
+          return makeResult([
+            { id: REPO_A, organization_id: ORG_A, full_name: 'org-a/users-api' },
+          ] as unknown as T[]);
+        }
+        if (sql.startsWith('SELECT id, endpoints FROM repository_analyses')) {
+          return makeResult([
+            {
+              id: '66666666-6666-4666-8666-666666666601',
+              endpoints: [{ method: 'GET', path: '/api/v1/items', handler: 'listItems' }],
+            },
+          ] as unknown as T[]);
+        }
+        return makeResult([] as unknown as T[]);
+      },
+    } as unknown as DatabaseService;
+
+    const service = new ApiTestsService(db, new OrganizationsService(db));
+    const caps = service.getCapabilities();
+    expect(caps.protocols.rest.status).toBe('implemented');
+    expect(caps.protocols.rest.supported).toBe(true);
+    expect(caps.protocols.graphql.status).toBe('future_enhancement');
+    expect(caps.protocols.graphql.supported).toBe(false);
+    expect(caps.validationCategories).toHaveLength(8);
+
+    const preview = await service.discoverEndpoints(USER_ADMIN_A, REPO_A, {
+      openApiSpec: SAMPLE_OPENAPI,
+    });
+    expect(preview.sourceType).toBe('openapi');
+    expect(preview.total).toBe(1);
+    expect(preview.title).toBe('Users API');
+    expect(preview.roadmap.graphql.status).toBe('future_enhancement');
+
+    const storedPreview = await service.discoverEndpoints(USER_ADMIN_A, REPO_A, {});
+    expect(storedPreview.sourceType).toBe('analysis');
+    expect(storedPreview.endpoints[0].path).toBe('/api/v1/items');
+
+    await expect(service.discoverEndpoints(USER_ADMIN_B, REPO_A, {})).rejects.toThrow(
+      NotFoundException,
+    );
+
+    expect(isGraphQlSpecInput('type Query { user(id: ID!): User }')).toBe(true);
+    await expect(
+      service.runApiTests(USER_ADMIN_A, REPO_A, { protocol: 'graphql' }),
+    ).rejects.toThrow(NotImplementedException);
+    await expect(
+      service.discoverEndpoints(USER_ADMIN_A, REPO_A, {
+        openApiSpec: 'type Query { users: [User!]! }',
+      }),
+    ).rejects.toThrow(NotImplementedException);
   });
 });

@@ -79,6 +79,27 @@ function isStructuredErrorBody(body: unknown): boolean {
   return 'message' in obj || 'error' in obj || 'statusCode' in obj;
 }
 
+function validateParameterType(
+  rawValue: string,
+  schema: JsonSchemaSpec | undefined,
+): string | null {
+  if (!schema) return null;
+  if (schema.enum && schema.enum.length > 0) {
+    const allowed = schema.enum.map((v) => String(v));
+    if (!allowed.includes(rawValue)) {
+      return `expected one of [${allowed.join(', ')}]`;
+    }
+  }
+  if (schema.type === 'integer') {
+    if (!/^-?\d+$/.test(rawValue)) return 'expected integer';
+  } else if (schema.type === 'number') {
+    if (rawValue.trim().length === 0 || Number.isNaN(Number(rawValue))) return 'expected number';
+  } else if (schema.type === 'boolean') {
+    if (rawValue !== 'true' && rawValue !== 'false') return 'expected boolean';
+  }
+  return null;
+}
+
 export function validateEndpoint(
   endpoint: DiscoveredApiEndpoint,
   observation?: ApiObservation,
@@ -114,19 +135,33 @@ export function validateEndpoint(
       if (p.in === 'header') return getHeaderCI(observation.requestHeaders, p.name) === undefined;
       return !observation.requestParams || observation.requestParams[p.name] === undefined;
     });
+    const invalidParamTypes: string[] = [];
+    for (const p of endpoint.parameters) {
+      const value =
+        p.in === 'header'
+          ? getHeaderCI(observation.requestHeaders, p.name)
+          : observation.requestParams?.[p.name];
+      if (value !== undefined) {
+        const typeErr = validateParameterType(value, p.schema);
+        if (typeErr) invalidParamTypes.push(`${p.name} (${typeErr})`);
+      }
+    }
+    const paramPassed = missingParams.length === 0 && invalidParamTypes.length === 0;
+    const issues = [
+      ...(missingParams.length > 0
+        ? [`missing: ${missingParams.map((p) => p.name).join(', ')}`]
+        : []),
+      ...(invalidParamTypes.length > 0 ? [`invalid: ${invalidParamTypes.join(', ')}`] : []),
+    ];
     checks.push({
       category: 'parameter',
       name: 'Required parameters',
-      passed: missingParams.length === 0,
+      passed: paramPassed,
       expected: requiredParams.map((p) => p.name).join(', ') || 'none',
-      actual:
-        missingParams.length === 0
-          ? 'all provided'
-          : `missing: ${missingParams.map((p) => p.name).join(', ')}`,
-      message:
-        missingParams.length === 0
-          ? `All ${requiredParams.length} required parameter(s) validated`
-          : `Missing required parameter(s): ${missingParams.map((p) => p.name).join(', ')}`,
+      actual: paramPassed ? 'all valid' : issues.join('; '),
+      message: paramPassed
+        ? `All ${requiredParams.length} required parameter(s) and types validated`
+        : `Parameter validation failed: ${issues.join('; ')}`,
     });
   } else {
     checks.push({
@@ -148,16 +183,32 @@ export function validateEndpoint(
     const expectsJson =
       successResponse.contentType === 'application/json' ||
       (typeof observation.responseBody === 'object' && observation.responseBody !== null);
-    const headerPassed = !expectsJson || actualContentType.toLowerCase().includes('json');
+    const missingReqHeaders =
+      observation.requestHeaders !== undefined
+        ? endpoint.requestHeaders.filter(
+            (h) => getHeaderCI(observation.requestHeaders, h) === undefined,
+          )
+        : [];
+    const contentTypeOk = !expectsJson || actualContentType.toLowerCase().includes('json');
+    const headerPassed = contentTypeOk && missingReqHeaders.length === 0;
+    const headerIssues: string[] = [];
+    if (!contentTypeOk) {
+      headerIssues.push(`expected JSON Content-Type header, got "${actualContentType || 'missing'}"`);
+    }
+    if (missingReqHeaders.length > 0) {
+      headerIssues.push(`missing request header(s): ${missingReqHeaders.join(', ')}`);
+    }
     checks.push({
       category: 'header',
-      name: 'Response Content-Type header',
+      name: 'Request & response headers',
       passed: headerPassed,
-      expected: expectsJson ? 'application/json' : 'any',
-      actual: actualContentType || 'missing',
+      expected: expectsJson
+        ? ['application/json', ...endpoint.requestHeaders].join(', ')
+        : endpoint.requestHeaders.join(', ') || 'any',
+      actual: headerPassed ? actualContentType || 'valid' : headerIssues.join('; '),
       message: headerPassed
-        ? 'Response Content-Type header matches contract'
-        : `Expected JSON Content-Type header, got "${actualContentType || 'missing'}"`,
+        ? 'Request and response headers match contract'
+        : `Header validation failed: ${headerIssues.join('; ')}`,
     });
   } else {
     checks.push({

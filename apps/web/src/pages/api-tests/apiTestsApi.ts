@@ -65,19 +65,66 @@ export interface ApiTestRunSummary {
   slaBreaches: number;
 }
 
+export type ApiProtocol = 'rest' | 'graphql';
+
+export interface ApiProtocolCapability {
+  protocol: ApiProtocol;
+  status: 'implemented' | 'future_enhancement';
+  supported: boolean;
+  message: string;
+  features: string[];
+}
+
+export interface ApiTestingCapabilitiesResponse {
+  protocols: {
+    rest: ApiProtocolCapability;
+    graphql: ApiProtocolCapability;
+  };
+  validationCategories: string[];
+}
+
+export interface DiscoveredApiEndpoint {
+  method: string;
+  path: string;
+  operationId?: string;
+  summary?: string;
+  source?: string;
+  requiresAuth: boolean;
+  authSchemes?: string[];
+  responses?: Array<{ statusCode: number; description?: string; contentType?: string }>;
+}
+
+export interface DiscoverEndpointsResponse {
+  repositoryId: string;
+  sourceType: string;
+  protocol: 'rest';
+  title: string | null;
+  baseUrl: string | null;
+  securitySchemes: string[];
+  endpoints: DiscoveredApiEndpoint[];
+  total: number;
+  roadmap: {
+    graphql: ApiProtocolCapability;
+  };
+}
+
 export interface ApiTestRunResponse {
   id: string;
   runId: string;
   organizationId: string;
   repositoryId: string;
   sourceType: string;
+  protocol?: ApiProtocol;
   baseUrl: string | null;
   status: string;
   slaThresholdMs: number;
-  endpoints: Array<{ method: string; path: string; summary?: string; requiresAuth: boolean }>;
+  endpoints: DiscoveredApiEndpoint[];
   results: EndpointValidationResult[];
   report: ApiTestReport;
   summary: ApiTestRunSummary;
+  roadmap?: {
+    graphql: ApiProtocolCapability;
+  };
   createdAt: string;
 }
 
@@ -110,10 +157,48 @@ export async function listApiTestRuns(
   return Array.isArray(data.runs) ? data.runs : [];
 }
 
+export async function getApiTestingCapabilities(
+  signal?: AbortSignal,
+): Promise<ApiTestingCapabilitiesResponse> {
+  const res = await fetch('/api/v1/api-tests/capabilities', {
+    credentials: 'include',
+    signal,
+  });
+  if (!res.ok) {
+    throw await parseError(res, 'Unable to load API testing capabilities.');
+  }
+  return (await res.json()) as ApiTestingCapabilitiesResponse;
+}
+
+export async function discoverApiEndpoints(
+  repositoryId: string,
+  input: {
+    protocol?: ApiProtocol;
+    openApiSpec?: string;
+    sourceFiles?: Array<{ path: string; content: string }>;
+  },
+): Promise<DiscoverEndpointsResponse> {
+  const res = await fetch(
+    `/api/v1/repositories/${encodeURIComponent(repositoryId)}/api-tests/discover`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(input),
+    },
+  );
+  if (!res.ok) {
+    throw await parseError(res, 'Unable to discover API endpoints.');
+  }
+  return (await res.json()) as DiscoverEndpointsResponse;
+}
+
 export async function runApiTests(
   repositoryId: string,
   input: {
+    protocol?: ApiProtocol;
     openApiSpec?: string;
+    sourceFiles?: Array<{ path: string; content: string }>;
     slaThresholdMs?: number;
     includeAuthTests?: boolean;
     includeInvalidInputTests?: boolean;

@@ -3,21 +3,26 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  NotImplementedException,
 } from '@nestjs/common';
 import { DatabaseService } from '../common/database';
 import { assertValidOrganizationId } from '../common/rbac';
 import { OrganizationsService } from '../organizations';
-import { createApiTestRunSchema } from './apitests.schemas';
-import type {
-  ApiTestRunListResponse,
-  ApiTestRunResponse,
-  ApiTestRunSourceType,
-  ApiTestRunStatus,
-  ApiTestRunSummary,
+import { createApiTestRunSchema, discoverEndpointsSchema } from './apitests.schemas';
+import {
+  API_TESTING_CAPABILITIES,
+  type ApiTestRunListResponse,
+  type ApiTestRunResponse,
+  type ApiTestRunSourceType,
+  type ApiTestRunStatus,
+  type ApiTestRunSummary,
+  type ApiTestingCapabilitiesResponse,
+  type DiscoverEndpointsResponse,
 } from './apitests.types';
 import {
   discoverEndpointsFromSource,
   importOpenApiSpec,
+  isGraphQlSpecInput,
   mergeDiscoveredEndpoints,
   type DiscoveredApiEndpoint,
   type HttpMethod,
@@ -64,6 +69,7 @@ function toResponse(row: ApiTestRunRow): ApiTestRunResponse {
     executionId: row.execution_id,
     triggeredBy: row.triggered_by,
     sourceType: (row.source_type as ApiTestRunSourceType) || 'discovery',
+    protocol: 'rest',
     baseUrl: row.base_url,
     status: (row.status as ApiTestRunStatus) || 'completed',
     slaThresholdMs: Number(row.sla_threshold_ms ?? 500),
@@ -81,6 +87,9 @@ function toResponse(row: ApiTestRunRow): ApiTestRunResponse {
       avgLatencyMs: Number(summary.avgLatencyMs ?? report.responseTime.avgMs),
       p95LatencyMs: Number(summary.p95LatencyMs ?? report.responseTime.p95Ms),
       slaBreaches: Number(summary.slaBreaches ?? report.responseTime.slaBreaches),
+    },
+    roadmap: {
+      graphql: API_TESTING_CAPABILITIES.protocols.graphql,
     },
     error: row.error ?? null,
     startedAt: toIso(row.started_at) ?? new Date().toISOString(),
@@ -159,28 +168,49 @@ export class ApiTestsService {
     return { repo, role: membership.role };
   }
 
-  async runApiTests(
-    actorUserId: string,
-    rawRepositoryId: string,
-    rawInput: unknown = {},
-  ): Promise<ApiTestRunResponse> {
-    const { repo, role } = await this.getAccessibleRepo(actorUserId, rawRepositoryId);
-    if (role === 'viewer') {
-      throw new ForbiddenException('Viewers cannot run API tests');
-    }
-
-    const parsed = createApiTestRunSchema.safeParse(rawInput ?? {});
-    if (!parsed.success) {
-      const details = parsed.error.issues.map((i) => i.message);
-      throw new BadRequestException({
-        message: details[0] ?? 'Invalid API test run payload',
-        errors: details,
+  private assertRestProtocol(protocol: string, openApiSpec?: unknown): void {
+    if (protocol === 'graphql' || isGraphQlSpecInput(openApiSpec)) {
+      throw new NotImplementedException({
+        code: 'GRAPHQL_FUTURE_ENHANCEMENT',
+        protocol: 'graphql',
+        status: 'future_enhancement',
+        implemented: false,
+        message: API_TESTING_CAPABILITIES.protocols.graphql.message,
       });
     }
+  }
 
-    const input = parsed.data;
+  getCapabilities(): ApiTestingCapabilitiesResponse {
+    return API_TESTING_CAPABILITIES;
+  }
+
+  private async resolveEndpointsForInput(
+    repo: { id: string; organization_id: string },
+    input: {
+      baseUrl?: string;
+      openApiSpec?: unknown;
+      sourceFiles: Array<{ path: string; content: string }>;
+      endpoints: Array<{
+        method: HttpMethod;
+        path: string;
+        summary?: string;
+        requiresAuth: boolean;
+        authSchemes: string[];
+        expectedStatus?: number;
+      }>;
+    },
+  ): Promise<{
+    endpoints: DiscoveredApiEndpoint[];
+    sourceType: ApiTestRunSourceType;
+    analysisId: string | null;
+    title: string | null;
+    baseUrl: string | null;
+    securitySchemes: string[];
+  }> {
     let resolvedBaseUrl = input.baseUrl ?? null;
     let analysisId: string | null = null;
+    let title: string | null = null;
+    let securitySchemes: string[] = [];
 
     const sourcesUsed = new Set<ApiTestRunSourceType>();
     const openApiEndpoints: DiscoveredApiEndpoint[] = [];
@@ -189,6 +219,8 @@ export class ApiTestsService {
         const imported = importOpenApiSpec(input.openApiSpec);
         openApiEndpoints.push(...imported.endpoints);
         resolvedBaseUrl = resolvedBaseUrl ?? imported.baseUrl;
+        title = imported.title;
+        securitySchemes = imported.securitySchemes;
         sourcesUsed.add('openapi');
       } catch (err) {
         throw new BadRequestException(
@@ -263,6 +295,74 @@ export class ApiTestsService {
       analysisEndpoints,
     );
 
+    const sourceType: ApiTestRunSourceType =
+      sourcesUsed.size === 0
+        ? 'discovery'
+        : sourcesUsed.size === 1
+          ? Array.from(sourcesUsed)[0]
+          : 'mixed';
+
+    return { endpoints, sourceType, analysisId, title, baseUrl: resolvedBaseUrl, securitySchemes };
+  }
+
+  async discoverEndpoints(
+    actorUserId: string,
+    rawRepositoryId: string,
+    rawInput: unknown = {},
+  ): Promise<DiscoverEndpointsResponse> {
+    const { repo } = await this.getAccessibleRepo(actorUserId, rawRepositoryId);
+    const parsed = discoverEndpointsSchema.safeParse(rawInput ?? {});
+    if (!parsed.success) {
+      const details = parsed.error.issues.map((i) => i.message);
+      throw new BadRequestException({
+        message: details[0] ?? 'Invalid endpoint discovery payload',
+        errors: details,
+      });
+    }
+
+    this.assertRestProtocol(parsed.data.protocol, parsed.data.openApiSpec);
+    const resolved = await this.resolveEndpointsForInput(repo, parsed.data);
+
+    return {
+      repositoryId: repo.id,
+      sourceType: resolved.sourceType,
+      protocol: 'rest',
+      title: resolved.title,
+      baseUrl: resolved.baseUrl,
+      securitySchemes: resolved.securitySchemes,
+      endpoints: resolved.endpoints,
+      total: resolved.endpoints.length,
+      roadmap: {
+        graphql: API_TESTING_CAPABILITIES.protocols.graphql,
+      },
+    };
+  }
+
+  async runApiTests(
+    actorUserId: string,
+    rawRepositoryId: string,
+    rawInput: unknown = {},
+  ): Promise<ApiTestRunResponse> {
+    const { repo, role } = await this.getAccessibleRepo(actorUserId, rawRepositoryId);
+    if (role === 'viewer') {
+      throw new ForbiddenException('Viewers cannot run API tests');
+    }
+
+    const parsed = createApiTestRunSchema.safeParse(rawInput ?? {});
+    if (!parsed.success) {
+      const details = parsed.error.issues.map((i) => i.message);
+      throw new BadRequestException({
+        message: details[0] ?? 'Invalid API test run payload',
+        errors: details,
+      });
+    }
+
+    const input = parsed.data;
+    this.assertRestProtocol(input.protocol, input.openApiSpec);
+
+    const { endpoints, sourceType, analysisId, baseUrl: resolvedBaseUrl } =
+      await this.resolveEndpointsForInput(repo, input);
+
     const observationsByKey = new Map<string, ApiObservation>();
     for (const obs of input.observations) {
       const cleanPath = obs.path.startsWith('/') ? obs.path : `/${obs.path}`;
@@ -292,13 +392,6 @@ export class ApiTestsService {
       p95LatencyMs: report.responseTime.p95Ms,
       slaBreaches: report.responseTime.slaBreaches,
     };
-
-    const sourceType: ApiTestRunSourceType =
-      sourcesUsed.size === 0
-        ? 'discovery'
-        : sourcesUsed.size === 1
-          ? Array.from(sourcesUsed)[0]
-          : 'mixed';
 
     const insertRes = await this.database.query<ApiTestRunRow>(
       `INSERT INTO api_test_runs (

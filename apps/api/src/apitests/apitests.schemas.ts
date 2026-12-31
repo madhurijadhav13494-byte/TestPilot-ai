@@ -30,7 +30,18 @@ const observationSchema = z.object({
   invalidInputBody: z.unknown().optional(),
 });
 
+const protocolEnum = z.enum(['rest', 'graphql']).default('rest');
+
+export const discoverEndpointsSchema = z.object({
+  protocol: protocolEnum,
+  baseUrl: z.string().trim().url('baseUrl must be a valid URL').max(512).optional(),
+  openApiSpec: z.union([z.string().max(1_000_000), z.record(z.string(), z.unknown())]).optional(),
+  sourceFiles: z.array(sourceFileSchema).max(200).default([]),
+  endpoints: z.array(manualEndpointSchema).max(200).default([]),
+});
+
 export const createApiTestRunSchema = z.object({
+  protocol: protocolEnum,
   baseUrl: z.string().trim().url('baseUrl must be a valid URL').max(512).optional(),
   openApiSpec: z.union([z.string().max(1_000_000), z.record(z.string(), z.unknown())]).optional(),
   sourceFiles: z.array(sourceFileSchema).max(200).default([]),
@@ -41,4 +52,5 @@ export const createApiTestRunSchema = z.object({
   includeInvalidInputTests: z.boolean().default(true),
 });
 
+export type DiscoverEndpointsInput = z.infer<typeof discoverEndpointsSchema>;
 export type CreateApiTestRunInput = z.infer<typeof createApiTestRunSchema>;

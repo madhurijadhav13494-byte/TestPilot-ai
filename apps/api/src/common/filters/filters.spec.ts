@@ -3,6 +3,7 @@ import {
   BadRequestException,
   ConflictException,
   HttpStatus,
+  NotImplementedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Response } from 'express';
@@ -120,6 +121,35 @@ describe('GlobalExceptionFilter & validation pipes', () => {
         severity: 'critical',
       }),
     );
+  });
+
+  it('preserves structured metadata for NotImplementedException (501)', () => {
+    const filter = new GlobalExceptionFilter();
+    const ctx = createHost({ originalUrl: '/api/v1/repositories/repo-1/api-tests' });
+
+    filter.catch(
+      new NotImplementedException({
+        code: 'GRAPHQL_FUTURE_ENHANCEMENT',
+        protocol: 'graphql',
+        status: 'future_enhancement',
+        implemented: false,
+        message: 'GraphQL API testing is marked as a future enhancement and is not implemented.',
+      }),
+      ctx.host,
+    );
+
+    expect(ctx.getStatus()).toBe(HttpStatus.NOT_IMPLEMENTED);
+    expect(ctx.getBody()).toMatchObject({
+      statusCode: 501,
+      error: 'Not Implemented',
+      code: 'GRAPHQL_FUTURE_ENHANCEMENT',
+      protocol: 'graphql',
+      status: 'future_enhancement',
+      implemented: false,
+      message: 'GraphQL API testing is marked as a future enhancement and is not implemented.',
+      path: '/api/v1/repositories/repo-1/api-tests',
+      requestId: 'req-filter-001',
+    });
   });
 
   it('validates payloads with ZodValidationPipe and blocks prototype pollution keys', () => {

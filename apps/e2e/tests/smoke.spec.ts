@@ -259,10 +259,14 @@ test.describe('TesyPilot AI platform smoke', () => {
     await expect(page.getByTestId('execution-tab-artifacts')).toBeVisible();
     await expect(page.getByTestId('execution-tab-history')).toBeVisible();
 
-    // Navigate to API Testing from sidebar, run API contract tests, and verify report
+    // Navigate to API Testing from sidebar, run API contract tests, and verify report + GraphQL roadmap
     await page.getByTestId('sidebar-link-api-testing').click();
     await expect(page).toHaveURL(/\/api-testing$/);
     await expect(page.getByTestId('module-page-api-testing')).toBeVisible();
+    await expect(page.getByTestId('api-tests-roadmap-card')).toBeVisible();
+    await expect(page.getByTestId('graphql-roadmap-badge')).toContainText('Future enhancement');
+    await page.getByTestId('discover-endpoints-button').click();
+    await expect(page.getByTestId('api-tests-discovered-card')).toBeVisible();
     await page.getByTestId('run-api-tests-button').click();
     await expect(page.getByTestId('api-tests-report-card')).toBeVisible();
     await expect(page.getByTestId('api-tests-metrics')).toBeVisible();

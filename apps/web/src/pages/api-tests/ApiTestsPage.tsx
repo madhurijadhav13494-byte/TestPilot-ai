@@ -3,9 +3,14 @@ import type { AuthUser } from '../auth';
 import { listOrganizations, type OrganizationSummary } from '../orgs/orgsApi';
 import { listRepositories, type RepositorySummary } from '../repos/reposApi';
 import {
+  discoverApiEndpoints,
+  getApiTestingCapabilities,
   listApiTestRuns,
   runApiTests,
+  type ApiProtocol,
   type ApiTestRunResponse,
+  type ApiTestingCapabilitiesResponse,
+  type DiscoverEndpointsResponse,
 } from './apiTestsApi';
 
 export interface ApiTestsPageProps {
@@ -35,6 +40,10 @@ export function ApiTestsPage({
   const [selectedRunId, setSelectedRunId] = useState('');
   const [openApiSpec, setOpenApiSpec] = useState('');
   const [slaThresholdMs, setSlaThresholdMs] = useState('500');
+  const [protocol, setProtocol] = useState<ApiProtocol>('rest');
+  const [capabilities, setCapabilities] = useState<ApiTestingCapabilitiesResponse | null>(null);
+  const [discoveredPreview, setDiscoveredPreview] = useState<DiscoverEndpointsResponse | null>(null);
+  const [discovering, setDiscovering] = useState(false);
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -75,6 +84,11 @@ export function ApiTestsPage({
     }
     const controller = new AbortController();
     void loadOrgs(controller.signal);
+    void getApiTestingCapabilities(controller.signal)
+      .then((caps) => setCapabilities(caps))
+      .catch(() => {
+        // Fallback static roadmap copy is rendered if capabilities endpoint is unavailable.
+      });
     return () => controller.abort();
   }, [currentUser, sessionLoading, loadOrgs]);
 
@@ -127,6 +141,27 @@ export function ApiTestsPage({
     return () => controller.abort();
   }, [currentUser, selectedRepoId, loadRuns]);
 
+  const handleDiscoverEndpoints = async () => {
+    if (!selectedRepoId) return;
+    setDiscovering(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const preview = await discoverApiEndpoints(selectedRepoId, {
+        protocol,
+        openApiSpec: openApiSpec.trim().length > 0 ? openApiSpec.trim() : undefined,
+      });
+      setDiscoveredPreview(preview);
+      setNotice(
+        `Discovered ${preview.total} REST endpoint(s) from ${preview.sourceType}${preview.title ? ` (${preview.title})` : ''}.`,
+      );
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to discover API endpoints.');
+    } finally {
+      setDiscovering(false);
+    }
+  };
+
   const handleRunApiTests = async () => {
     if (!selectedRepoId) return;
     setRunning(true);
@@ -135,6 +170,7 @@ export function ApiTestsPage({
     try {
       const parsedSla = Number(slaThresholdMs);
       const created = await runApiTests(selectedRepoId, {
+        protocol,
         openApiSpec: openApiSpec.trim().length > 0 ? openApiSpec.trim() : undefined,
         slaThresholdMs: Number.isFinite(parsedSla) && parsedSla > 0 ? Math.round(parsedSla) : 500,
         includeAuthTests: true,
@@ -151,6 +187,11 @@ export function ApiTestsPage({
       setRunning(false);
     }
   };
+
+  const graphqlMessage =
+    capabilities?.protocols.graphql.message ??
+    'GraphQL API testing is marked as a future enhancement and is not implemented.';
+  const isGraphQlSelected = protocol === 'graphql';
 
   const selectedRun = runs.find((r) => r.runId === selectedRunId) ?? null;
 
@@ -243,6 +284,26 @@ export function ApiTestsPage({
             </div>
           )}
 
+          <article className="status-card" data-testid="api-tests-roadmap-card">
+            <div className="status-card-header">
+              <h3 className="feature-card-title">Protocol support &amp; roadmap</h3>
+              <div className="hero-badge-row">
+                <span className="status-pill status-pill--ok" data-testid="rest-support-badge">
+                  REST: Implemented
+                </span>
+                <span className="status-pill" data-testid="graphql-roadmap-badge">
+                  GraphQL: Future enhancement (not implemented)
+                </span>
+              </div>
+            </div>
+            <p className="feature-card-body">
+              REST API endpoint discovery, OpenAPI specification import, and all eight validation
+              categories (methods, parameters, headers, statuses, schemas, authentication, invalid
+              inputs, and error responses) are active with response-time reporting.{' '}
+              {graphqlMessage}
+            </p>
+          </article>
+
           <article className="status-card" data-testid="api-tests-controls-card">
             <div className="status-card-header">
               <h3 className="feature-card-title">Run API contract suite</h3>
@@ -285,6 +346,16 @@ export function ApiTestsPage({
                   </option>
                 ))}
               </select>
+              <select
+                className="auth-input role-select"
+                aria-label="Select API protocol"
+                value={protocol}
+                data-testid="api-tests-protocol-select"
+                onChange={(event) => setProtocol(event.target.value as ApiProtocol)}
+              >
+                <option value="rest">REST (Implemented)</option>
+                <option value="graphql">GraphQL (Future enhancement)</option>
+              </select>
               <input
                 type="number"
                 className="auth-input"
@@ -296,14 +367,33 @@ export function ApiTestsPage({
               />
               <button
                 type="button"
+                className="refresh-button"
+                disabled={discovering || !selectedRepoId || isGraphQlSelected}
+                data-testid="discover-endpoints-button"
+                onClick={() => void handleDiscoverEndpoints()}
+              >
+                {discovering ? 'Discovering...' : 'Preview Endpoints'}
+              </button>
+              <button
+                type="button"
                 className="cta-button cta-button--primary"
-                disabled={running || !selectedRepoId}
+                disabled={running || !selectedRepoId || isGraphQlSelected}
                 data-testid="run-api-tests-button"
                 onClick={() => void handleRunApiTests()}
               >
                 {running ? 'Running...' : 'Run API Tests'}
               </button>
             </div>
+            {isGraphQlSelected && (
+              <div
+                className="auth-alert"
+                role="status"
+                style={{ marginTop: '0.75rem' }}
+                data-testid="graphql-future-notice"
+              >
+                <span>{graphqlMessage}</span>
+              </div>
+            )}
             <div style={{ marginTop: '0.75rem' }}>
               <textarea
                 className="auth-input"
@@ -316,6 +406,49 @@ export function ApiTestsPage({
               />
             </div>
           </article>
+
+          {discoveredPreview && (
+            <article className="status-card" data-testid="api-tests-discovered-card">
+              <div className="status-card-header">
+                <h3 className="feature-card-title">
+                  Discovered endpoints ({discoveredPreview.total})
+                </h3>
+                <span className="status-pill status-pill--ok">
+                  source: {discoveredPreview.sourceType}
+                </span>
+              </div>
+              {discoveredPreview.baseUrl && (
+                <p className="feature-card-body">
+                  Base URL: <code>{discoveredPreview.baseUrl}</code>
+                  {discoveredPreview.securitySchemes.length > 0 && (
+                    <> · Auth schemes: {discoveredPreview.securitySchemes.join(', ')}</>
+                  )}
+                </p>
+              )}
+              {discoveredPreview.endpoints.length === 0 ? (
+                <p className="feature-card-body">
+                  No endpoints discovered yet. Paste an OpenAPI JSON specification or run code
+                  analysis on the repository first.
+                </p>
+              ) : (
+                <ul className="org-list" data-testid="api-tests-discovered-list">
+                  {discoveredPreview.endpoints.map((ep) => (
+                    <li key={`${ep.method}-${ep.path}`} className="org-list-row">
+                      <span>
+                        <code>
+                          {ep.method} {ep.path}
+                        </code>
+                        {ep.summary ? ` — ${ep.summary}` : ''}
+                      </span>
+                      <span className="status-pill">
+                        {ep.requiresAuth ? 'auth required' : 'public'} · {ep.source ?? 'rest'}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </article>
+          )}
 
           {loading ? (
             <div className="module-empty-state" data-testid="api-tests-loading">
@@ -421,17 +554,53 @@ export function ApiTestsPage({
                   ) : (
                     <ul className="org-list" data-testid="api-tests-results-list">
                       {selectedRun.results.map((res) => (
-                        <li key={`${res.method}-${res.path}`} className="org-list-row">
-                          <div>
-                            <code>
-                              {res.method} {res.path}
-                            </code>{' '}
-                            · HTTP {res.actualStatus} · {res.durationMs} ms ({res.passedCount}/
-                            {res.checks.length} checks)
+                        <li
+                          key={`${res.method}-${res.path}`}
+                          className="org-list-row"
+                          style={{ flexDirection: 'column', alignItems: 'stretch', gap: '0.5rem' }}
+                        >
+                          <div
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              gap: '0.5rem',
+                            }}
+                          >
+                            <div>
+                              <code>
+                                {res.method} {res.path}
+                              </code>{' '}
+                              · HTTP {res.actualStatus} · {res.durationMs} ms ({res.passedCount}/
+                              {res.checks.length} checks)
+                            </div>
+                            <span className={statusPillClass(res.status === 'passed')}>
+                              {res.status}
+                            </span>
                           </div>
-                          <span className={statusPillClass(res.status === 'passed')}>
-                            {res.status}
-                          </span>
+                          {res.checks.length > 0 && (
+                            <details>
+                              <summary style={{ cursor: 'pointer', fontSize: '0.85rem' }}>
+                                View {res.checks.length} validation check(s)
+                              </summary>
+                              <ul
+                                className="org-list"
+                                style={{ marginTop: '0.5rem' }}
+                                data-testid={`api-tests-endpoint-checks-${res.method}-${res.path}`}
+                              >
+                                {res.checks.map((chk) => (
+                                  <li key={`${chk.category}-${chk.name}`} className="org-list-row">
+                                    <span>
+                                      <code>{chk.category}</code> — {chk.name}: {chk.message}
+                                    </span>
+                                    <span className={statusPillClass(chk.passed)}>
+                                      {chk.passed ? 'pass' : 'fail'}
+                                    </span>
+                                  </li>
+                                ))}
+                              </ul>
+                            </details>
+                          )}
                         </li>
                       ))}
                     </ul>

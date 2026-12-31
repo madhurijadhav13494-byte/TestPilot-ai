@@ -11,12 +11,32 @@ import {
 } from '@nestjs/common';
 import { type AuthenticatedRequest, SessionAuthGuard } from '../auth';
 import { ApiTestsService } from './apitests.service';
-import type { ApiTestRunListResponse, ApiTestRunResponse } from './apitests.types';
+import type {
+  ApiTestRunListResponse,
+  ApiTestRunResponse,
+  ApiTestingCapabilitiesResponse,
+  DiscoverEndpointsResponse,
+} from './apitests.types';
 
 @Controller()
 @UseGuards(SessionAuthGuard)
 export class ApiTestsController {
   constructor(private readonly apiTestsService: ApiTestsService) {}
+
+  @Get('api-tests/capabilities')
+  getCapabilities(): ApiTestingCapabilitiesResponse {
+    return this.apiTestsService.getCapabilities();
+  }
+
+  @Post('repositories/:repositoryId/api-tests/discover')
+  @HttpCode(HttpStatus.OK)
+  discoverEndpoints(
+    @Param('repositoryId') repositoryId: string,
+    @Body() body: unknown,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<DiscoverEndpointsResponse> {
+    return this.apiTestsService.discoverEndpoints(req.authSession!.user.id, repositoryId, body);
+  }
 
   @Post('repositories/:repositoryId/api-tests')
   @HttpCode(HttpStatus.CREATED)

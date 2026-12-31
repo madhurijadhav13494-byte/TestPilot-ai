@@ -19,6 +19,10 @@ export interface ErrorResponseEnvelope {
   error: string;
   message: string;
   errors?: string[];
+  code?: string;
+  protocol?: string;
+  status?: string;
+  implemented?: boolean;
   path: string;
   timestamp: string;
   requestId: string;
@@ -34,6 +38,7 @@ const HTTP_STATUS_LABELS: Record<number, string> = {
   [HttpStatus.UNPROCESSABLE_ENTITY]: 'Unprocessable Entity',
   [HttpStatus.TOO_MANY_REQUESTS]: 'Too Many Requests',
   [HttpStatus.INTERNAL_SERVER_ERROR]: 'Internal Server Error',
+  [HttpStatus.NOT_IMPLEMENTED]: 'Not Implemented',
   [HttpStatus.SERVICE_UNAVAILABLE]: 'Service Unavailable',
 };
 
@@ -42,6 +47,10 @@ function extractHttpExceptionDetails(exception: HttpException): {
   error: string;
   message: string;
   errors?: string[];
+  code?: string;
+  protocol?: string;
+  status?: string;
+  implemented?: boolean;
 } {
   const statusCode = exception.getStatus();
   const defaultError = HTTP_STATUS_LABELS[statusCode] ?? 'Error';
@@ -75,12 +84,20 @@ function extractHttpExceptionDetails(exception: HttpException): {
     }
 
     const error = typeof body.error === 'string' ? body.error : defaultError;
+    const code = typeof body.code === 'string' ? body.code : undefined;
+    const protocol = typeof body.protocol === 'string' ? body.protocol : undefined;
+    const status = typeof body.status === 'string' ? body.status : undefined;
+    const implemented = typeof body.implemented === 'boolean' ? body.implemented : undefined;
 
     return {
       statusCode,
       error,
       message,
       ...(errors && errors.length > 0 ? { errors } : {}),
+      ...(code ? { code } : {}),
+      ...(protocol ? { protocol } : {}),
+      ...(status ? { status } : {}),
+      ...(implemented !== undefined ? { implemented } : {}),
     };
   }
 
@@ -114,6 +131,10 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     let error = HTTP_STATUS_LABELS[HttpStatus.INTERNAL_SERVER_ERROR];
     let message = 'An unexpected internal server error occurred';
     let errors: string[] | undefined;
+    let code: string | undefined;
+    let protocol: string | undefined;
+    let status: string | undefined;
+    let implemented: boolean | undefined;
     let stack: string | undefined;
 
     if (exception instanceof HttpException) {
@@ -122,6 +143,10 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       error = details.error;
       message = details.message;
       errors = details.errors;
+      code = details.code;
+      protocol = details.protocol;
+      status = details.status;
+      implemented = details.implemented;
       stack = exception.stack;
     } else if (exception instanceof ZodError) {
       statusCode = HttpStatus.BAD_REQUEST;
@@ -146,6 +171,10 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       error,
       message: redactString(message),
       ...(errors ? { errors: errors.map((entry) => redactString(entry)) } : {}),
+      ...(code ? { code: redactString(code) } : {}),
+      ...(protocol ? { protocol: redactString(protocol) } : {}),
+      ...(status ? { status: redactString(status) } : {}),
+      ...(implemented !== undefined ? { implemented } : {}),
       path,
       timestamp,
       requestId,
