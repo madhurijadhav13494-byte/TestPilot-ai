@@ -148,6 +148,31 @@ test.describe('TesyPilot AI platform smoke', () => {
     await page.getByTestId('login-password-input').fill(password);
     await page.getByTestId('login-submit').click();
     await expect(page.getByTestId('header-user-email')).toHaveText(uniqueEmail);
+
+    // Navigate to Organizations from sidebar, create an org, manage members/invites/subscription
+    await page.getByTestId('sidebar-link-organizations').click();
+    await expect(page).toHaveURL(/\/organizations$/);
+    await expect(page.getByTestId('module-page-organizations')).toBeVisible();
+    await expect(page.getByTestId('github-connection-card')).toBeVisible();
+
+    const orgName = `E2E Org ${Date.now()}`;
+    await page.getByTestId('org-name-input').fill(orgName);
+    await page.getByTestId('create-org-submit').click();
+    await expect(page.getByTestId('orgs-list')).toBeVisible();
+    await expect(page.getByTestId('orgs-list')).toContainText(orgName);
+
+    await page.getByTestId('orgs-list').getByRole('button', { name: 'Members & Roles' }).first().click();
+    await expect(page.getByTestId('org-members-page')).toBeVisible();
+    await expect(page.getByTestId('members-table')).toContainText(uniqueEmail);
+
+    await page.getByTestId('invite-email-input').fill(`teammate-${Date.now()}@example.com`);
+    await page.getByTestId('invite-role-select').selectOption('qa_engineer');
+    await page.getByTestId('invite-submit').click();
+    await expect(page.getByTestId('created-invite-token')).toBeVisible();
+
+    await page.getByTestId('subscription-plan-select').selectOption('startup');
+    await page.getByTestId('subscription-save').click();
+    await expect(page.getByTestId('subscription-plan')).toContainText('startup');
   });
 
   test('toggles light and dark theme and persists across reloads', async ({ page }) => {

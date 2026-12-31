@@ -8,6 +8,8 @@ import { HealthModule } from './common/health';
 import { LoggingModule } from './common/logging';
 import { MonitoringModule } from './common/monitoring';
 import { RbacModule } from './common/rbac';
+import { WorkerOrchestratorModule } from './execution/orchestrator';
+import { OrganizationsModule } from './organizations';
 
 @Module({
   imports: [
@@ -17,6 +19,8 @@ import { RbacModule } from './common/rbac';
     DatabaseModule,
     AuthModule,
     RbacModule,
+    OrganizationsModule,
+    WorkerOrchestratorModule,
     HealthModule,
   ],
   providers: [

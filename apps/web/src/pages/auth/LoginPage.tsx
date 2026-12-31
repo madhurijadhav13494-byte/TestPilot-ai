@@ -178,6 +178,14 @@ export function LoginPage({ onSuccess, onNavigateRegister, onNavigateHome }: Log
         >
           {isLoading ? 'Signing in...' : 'Sign in'}
         </button>
+
+        <a
+          href="/api/v1/auth/github?redirect=/organizations"
+          className="cta-button cta-button--secondary auth-github-button"
+          data-testid="github-oauth-login"
+        >
+          Continue with GitHub
+        </a>
       </form>
 
       <div className="auth-footer">

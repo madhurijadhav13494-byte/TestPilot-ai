@@ -86,13 +86,23 @@ services:
       NODE_ENV: ${NODE_ENV:-development}
       REDIS_URL: redis://redis:6379
       WORKER_HEALTH_PORT: '3001'
+      WORKER_NETWORK_POLICY: ${WORKER_NETWORK_POLICY:-none}
+      WORKER_ALLOWED_HOSTS: ${WORKER_ALLOWED_HOSTS:-}
       WORKER_TIMEOUT_MS: ${WORKER_TIMEOUT_MS:-300000}
       WORKER_MEMORY_MB: ${WORKER_MEMORY_MB:-512}
+      WORKER_CPU_LIMIT: ${WORKER_CPU_LIMIT:-1.0}
+      WORKER_MAX_PIDS: ${WORKER_MAX_PIDS:-128}
     depends_on:
       redis:
         condition: service_healthy
     mem_limit: 512m
     cpus: 1.0
+    pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
     healthcheck:

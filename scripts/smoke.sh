@@ -203,6 +203,10 @@ echo "${db_body}" | grep -q '0001_initial_auth_and_orgs.sql' || {
   echo "FAIL: initial auth migration not applied: ${db_body}" >&2
   exit 1
 }
+echo "${db_body}" | grep -q '0002_subscriptions_and_execution.sql' || {
+  echo "FAIL: subscriptions and execution migration not applied: ${db_body}" >&2
+  exit 1
+}
 
 echo "Checking web health at ${WEB_URL}/health..."
 web_health="$(curl -fsS --max-time 10 "${WEB_URL%/}/health")"
@@ -329,6 +333,191 @@ if [[ "${rbac_cross_tenant_code}" != "403" ]]; then
   echo "FAIL: expected 403 from /api/v1/rbac/context for non-member organization, got ${rbac_cross_tenant_code}" >&2
   exit 1
 fi
+
+echo "Checking GitHub OAuth status endpoint..."
+gh_status_body="$(curl -fsS --max-time 10 "${WEB_URL%/}/api/v1/auth/github/status")"
+echo "${gh_status_body}" | grep -q '"authorizePath":"/api/v1/auth/github"' || {
+  echo "FAIL: GitHub status payload unexpected: ${gh_status_body}" >&2
+  exit 1
+}
+
+echo "Checking organizations, invitations, RBAC role updates, subscription, worker jobs, and cross-org isolation..."
+org_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -H 'Content-Type: application/json' \
+  -d "{\"name\":\"Smoke Org ${smoke_nonce}\"}" \
+  "${WEB_URL%/}/api/v1/orgs")"
+org_code="$(echo "${org_resp}" | tail -n 1)"
+org_body="$(echo "${org_resp}" | sed '$d')"
+if [[ "${org_code}" != "201" ]]; then
+  echo "FAIL: expected 201 creating organization, got ${org_code}: ${org_body}" >&2
+  exit 1
+fi
+org_id="$(echo "${org_body}" | sed -n 's/.*"orgId":"\([^"]*\)".*/\1/p' | head -n 1)"
+if [[ -z "${org_id}" ]]; then
+  echo "FAIL: create org response missing orgId: ${org_body}" >&2
+  exit 1
+fi
+echo "${org_body}" | grep -q '"role":"admin"' || {
+  echo "FAIL: org creator should be admin: ${org_body}" >&2
+  exit 1
+}
+
+list_orgs_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" "${WEB_URL%/}/api/v1/orgs")"
+echo "${list_orgs_body}" | grep -q "${org_id}" || {
+  echo "FAIL: GET /api/v1/orgs missing newly created org ${org_id}: ${list_orgs_body}" >&2
+  exit 1
+}
+
+# Create second user to verify invitation acceptance, exact role assignment, and cross-org 404 isolation
+COOKIE_JAR_2="$(mktemp)"
+smoke_email_2="smoke-invitee-${smoke_nonce}@example.com"
+register_2_code="$(curl -sS --max-time 10 -c "${COOKIE_JAR_2}" -o /dev/null -w '%{http_code}' \
+  -H 'Content-Type: application/json' \
+  -d "{\"email\":\"${smoke_email_2}\",\"password\":\"${smoke_pass}\",\"name\":\"Smoke Invitee\"}" \
+  "${WEB_URL%/}/api/v1/auth/register")"
+if [[ "${register_2_code}" != "201" ]]; then
+  rm -f "${COOKIE_JAR_2}"
+  echo "FAIL: expected 201 registering second smoke user, got ${register_2_code}" >&2
+  exit 1
+fi
+
+# Cross-org isolation: second user must get 404 on foreign org
+foreign_org_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_2}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}")"
+if [[ "${foreign_org_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}"
+  echo "FAIL: expected 404 for foreign org access, got ${foreign_org_code}" >&2
+  exit 1
+fi
+foreign_members_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_2}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/members")"
+if [[ "${foreign_members_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}"
+  echo "FAIL: expected 404 for foreign org members access, got ${foreign_members_code}" >&2
+  exit 1
+fi
+foreign_sub_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_2}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/subscription")"
+if [[ "${foreign_sub_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}"
+  echo "FAIL: expected 404 for foreign org subscription access, got ${foreign_sub_code}" >&2
+  exit 1
+fi
+
+# Admin invites second user as qa_engineer
+invite_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -H 'Content-Type: application/json' \
+  -d "{\"email\":\"${smoke_email_2}\",\"role\":\"qa_engineer\"}" \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/invitations")"
+invite_code="$(echo "${invite_resp}" | tail -n 1)"
+invite_body="$(echo "${invite_resp}" | sed '$d')"
+if [[ "${invite_code}" != "201" ]]; then
+  rm -f "${COOKIE_JAR_2}"
+  echo "FAIL: expected 201 creating invitation, got ${invite_code}: ${invite_body}" >&2
+  exit 1
+fi
+invite_token="$(echo "${invite_body}" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p' | head -n 1)"
+if [[ -z "${invite_token}" ]]; then
+  rm -f "${COOKIE_JAR_2}"
+  echo "FAIL: invite response missing token: ${invite_body}" >&2
+  exit 1
+fi
+
+# Invitee accepts invitation and gets qa_engineer role
+accept_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR_2}" -w $'\n%{http_code}' \
+  -H 'Content-Type: application/json' \
+  -d "{\"token\":\"${invite_token}\"}" \
+  "${WEB_URL%/}/api/v1/invitations/accept")"
+accept_code="$(echo "${accept_resp}" | tail -n 1)"
+accept_body="$(echo "${accept_resp}" | sed '$d')"
+if [[ "${accept_code}" != "200" ]]; then
+  rm -f "${COOKIE_JAR_2}"
+  echo "FAIL: expected 200 accepting invitation, got ${accept_code}: ${accept_body}" >&2
+  exit 1
+fi
+echo "${accept_body}" | grep -q '"role":"qa_engineer"' || {
+  rm -f "${COOKIE_JAR_2}"
+  echo "FAIL: accepted invitation missing qa_engineer role: ${accept_body}" >&2
+  exit 1
+}
+
+# Non-admin must get 403 when updating subscription
+non_admin_sub_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_2}" -o /dev/null -w '%{http_code}' \
+  -H 'Content-Type: application/json' \
+  -d '{"plan":"startup"}' \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/subscription")"
+if [[ "${non_admin_sub_code}" != "403" ]]; then
+  rm -f "${COOKIE_JAR_2}"
+  echo "FAIL: expected 403 for non-admin subscription update, got ${non_admin_sub_code}" >&2
+  exit 1
+fi
+
+# Admin updates subscription plan
+sub_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -H 'Content-Type: application/json' \
+  -d '{"plan":"startup"}' \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/subscription")"
+sub_code="$(echo "${sub_resp}" | tail -n 1)"
+sub_body="$(echo "${sub_resp}" | sed '$d')"
+if [[ "${sub_code}" != "200" ]]; then
+  rm -f "${COOKIE_JAR_2}"
+  echo "FAIL: expected 200 updating subscription, got ${sub_code}: ${sub_body}" >&2
+  exit 1
+fi
+echo "${sub_body}" | grep -q '"plan":"startup"' || {
+  rm -f "${COOKIE_JAR_2}"
+  echo "FAIL: subscription update response missing startup plan: ${sub_body}" >&2
+  exit 1
+}
+
+# Revoked invitation cannot be accepted
+rev_inv_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -H 'Content-Type: application/json' \
+  -d "{\"email\":\"revoked-${smoke_nonce}@example.com\",\"role\":\"viewer\"}" \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/invitations")"
+rev_inv_body="$(echo "${rev_inv_resp}" | sed '$d')"
+rev_inv_id="$(echo "${rev_inv_body}" | sed -n 's/.*"invitationId":"\([^"]*\)".*/\1/p' | head -n 1)"
+rev_inv_token="$(echo "${rev_inv_body}" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p' | head -n 1)"
+revoke_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' \
+  -X DELETE "${WEB_URL%/}/api/v1/orgs/${org_id}/invitations/${rev_inv_id}")"
+if [[ "${revoke_code}" != "200" ]]; then
+  rm -f "${COOKIE_JAR_2}"
+  echo "FAIL: expected 200 revoking invitation, got ${revoke_code}" >&2
+  exit 1
+fi
+revoked_accept_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_2}" -o /dev/null -w '%{http_code}' \
+  -H 'Content-Type: application/json' \
+  -d "{\"token\":\"${rev_inv_token}\"}" \
+  "${WEB_URL%/}/api/v1/invitations/accept")"
+if [[ "${revoked_accept_code}" != "403" && "${revoked_accept_code}" != "410" ]]; then
+  rm -f "${COOKIE_JAR_2}"
+  echo "FAIL: expected 403 or 410 accepting revoked invitation, got ${revoked_accept_code}" >&2
+  exit 1
+fi
+
+# Enqueue and cancel a worker job
+job_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -H 'Content-Type: application/json' \
+  -d '{"kind":"smoke-check","payload":{"suite":"smoke"}}' \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/worker-jobs")"
+job_code="$(echo "${job_resp}" | tail -n 1)"
+job_body="$(echo "${job_resp}" | sed '$d')"
+if [[ "${job_code}" != "202" ]]; then
+  rm -f "${COOKIE_JAR_2}"
+  echo "FAIL: expected 202 enqueueing worker job, got ${job_code}: ${job_body}" >&2
+  exit 1
+fi
+job_id="$(echo "${job_body}" | sed -n 's/.*"jobId":"\([^"]*\)".*/\1/p' | head -n 1)"
+cancel_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' \
+  -X POST "${WEB_URL%/}/api/v1/orgs/${org_id}/worker-jobs/${job_id}/cancel")"
+if [[ "${cancel_code}" != "200" ]]; then
+  rm -f "${COOKIE_JAR_2}"
+  echo "FAIL: expected 200 cancelling worker job, got ${cancel_code}" >&2
+  exit 1
+fi
+
+curl -sS --max-time 10 -b "${COOKIE_JAR_2}" -o /dev/null -X POST "${WEB_URL%/}/api/v1/auth/logout" || true
+rm -f "${COOKIE_JAR_2}"
 
 logout_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' \
   -X POST "${WEB_URL%/}/api/v1/auth/logout")"

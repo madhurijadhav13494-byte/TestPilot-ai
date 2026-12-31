@@ -165,6 +165,24 @@ function mockFetchByUrl(options: {
         ? options.logoutResponse()
         : new Response(null, { status: 204 });
     }
+    if (url.includes('/api/v1/auth/github/status')) {
+      return new Response(
+        JSON.stringify({
+          configured: false,
+          connected: false,
+          githubId: null,
+          avatarUrl: null,
+          authorizePath: '/api/v1/auth/github',
+        }),
+        { status: 200 },
+      );
+    }
+    if (url.includes('/api/v1/invitations/mine')) {
+      return new Response(JSON.stringify({ invitations: [] }), { status: 200 });
+    }
+    if (url.endsWith('/api/v1/orgs')) {
+      return new Response(JSON.stringify({ organizations: [] }), { status: 200 });
+    }
 
     return new Response(JSON.stringify({ message: 'Not found' }), { status: 404 });
   });

@@ -249,6 +249,14 @@ export function RegisterPage({ onSuccess, onNavigateLogin, onNavigateHome }: Reg
         >
           {isLoading ? 'Creating account...' : 'Create account'}
         </button>
+
+        <a
+          href="/api/v1/auth/github?redirect=/organizations"
+          className="cta-button cta-button--secondary auth-github-button"
+          data-testid="github-oauth-register"
+        >
+          Continue with GitHub
+        </a>
       </form>
 
       <div className="auth-footer">

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AuthPage, getCurrentSession, logoutUser, type AuthUser } from './pages/auth';
+import { OrganizationsPage, OrgMembersPage } from './pages/orgs';
 import { applyThemeTokens, type ThemeMode } from './theme/tokens';
 
 export type Theme = ThemeMode;
@@ -21,7 +22,12 @@ export type ModuleRoutePath =
   | '/security'
   | '/reports';
 
-export type RoutePath = '/' | '/login' | '/register' | ModuleRoutePath;
+export type RoutePath =
+  | '/'
+  | '/login'
+  | '/register'
+  | ModuleRoutePath
+  | `/organizations/${string}/members`;
 
 type SidebarSection = 'Platform' | 'Workspace' | 'Testing & AI' | 'Quality & Insights';
 
@@ -314,10 +320,18 @@ function normalizeRoute(pathname: string): RoutePath {
   const clean = pathname.replace(/\/+$/, '') || '/';
   if (clean === '/login') return '/login';
   if (clean === '/register') return '/register';
+  if (/^\/organizations\/[^/]+\/members$/.test(clean)) {
+    return clean as `/organizations/${string}/members`;
+  }
   if (MODULE_BY_PATH.has(clean)) {
     return clean as ModuleRoutePath;
   }
   return '/';
+}
+
+function extractOrgMembersId(route: RoutePath): string | null {
+  const match = route.match(/^\/organizations\/([^/]+)\/members$/);
+  return match ? decodeURIComponent(match[1]) : null;
 }
 
 function getInitialRoute(): RoutePath {
@@ -944,6 +958,7 @@ export function App() {
     apiStatus === 'loading' ? 'loading' : backup?.status === 'ok' ? 'connected' : 'unavailable';
   const migrationSummary = getMigrationSummary(dbState, db);
   const activeModule = MODULE_BY_PATH.get(route) ?? null;
+  const activeOrgMembersId = extractOrgMembersId(route);
 
   return (
     <div className="app-shell" data-testid="app-shell" data-theme={theme}>
@@ -1156,6 +1171,31 @@ export function App() {
               }}
               onSuccess={handleAuthSuccess}
               onNavigateHome={() => navigate('/')}
+            />
+          ) : activeOrgMembersId ? (
+            <OrgMembersPage
+              orgId={activeOrgMembersId}
+              currentUser={currentUser}
+              onBack={() => navigate('/organizations')}
+              onNavigateLogin={() => navigate('/login')}
+            />
+          ) : route === '/organizations' ? (
+            <OrganizationsPage
+              currentUser={currentUser}
+              sessionLoading={sessionLoading}
+              onNavigateLogin={() => {
+                setAuthNotice(null);
+                navigate('/login');
+              }}
+              onNavigateRegister={() => {
+                setAuthNotice(null);
+                navigate('/register');
+              }}
+              onNavigateHome={() => navigate('/')}
+              onOpenOrgMembers={(orgId) =>
+                navigate(`/organizations/${encodeURIComponent(orgId)}/members`)
+              }
+              onUserUpdated={() => void fetchSession()}
             />
           ) : activeModule ? (
             <ModulePlaceholderPage module={activeModule} onNavigateHome={() => navigate('/')} />
