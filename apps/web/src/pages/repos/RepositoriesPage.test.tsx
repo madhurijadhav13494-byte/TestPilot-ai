@@ -59,6 +59,23 @@ describe('RepositoriesPage & RepositoryEventsPage', () => {
           { status: 200 },
         );
       }
+      if (url.includes('/api/v1/installations/github/permissions')) {
+        return new Response(
+          JSON.stringify({
+            principle: 'least_privilege',
+            documentPath: 'apps/api/src/github/permissions.md',
+            repositoryPermissions: [
+              { name: 'metadata', level: 'read', reason: 'repo metadata' },
+              { name: 'contents', level: 'read', reason: 'source read' },
+            ],
+            permissionsMap: { metadata: 'read', contents: 'read' },
+            excludedPermissions: ['contents:write'],
+            oauthFallbackScopes: ['read:org'],
+            webhookEvents: ['push', 'pull_request'],
+          }),
+          { status: 200 },
+        );
+      }
       if (url.includes('/api/v1/installations/github')) {
         return new Response(
           JSON.stringify({

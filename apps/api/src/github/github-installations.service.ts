@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import type { EnvConfig } from '../common/config';
 import { DatabaseService } from '../common/database';
 import { OrganizationsService } from '../organizations';
+import { GITHUB_OAUTH_MIN_SCOPES } from './github-permissions';
 import { registerInstallationSchema } from './github.schemas';
 import type {
   GithubAccountType,
@@ -121,7 +122,7 @@ export class GithubInstallationsService {
     if (clientId) {
       const params = new URLSearchParams({
         client_id: clientId,
-        scope: 'repo read:org',
+        scope: GITHUB_OAUTH_MIN_SCOPES.join(' '),
         state,
       });
       return {

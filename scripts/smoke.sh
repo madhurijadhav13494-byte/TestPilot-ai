@@ -211,6 +211,10 @@ echo "${db_body}" | grep -q '0003_github_installations_repos_events.sql' || {
   echo "FAIL: github installations, repositories, and events migration not applied: ${db_body}" >&2
   exit 1
 }
+echo "${db_body}" | grep -q '0004_repo_sync_analysis_generation.sql' || {
+  echo "FAIL: repo sync, analysis, knowledge graph, and generation migration not applied: ${db_body}" >&2
+  exit 1
+}
 
 echo "Checking web health at ${WEB_URL}/health..."
 web_health="$(curl -fsS --max-time 10 "${WEB_URL%/}/health")"
@@ -615,6 +619,107 @@ if [[ "${foreign_events_code}" != "404" ]]; then
   exit 1
 fi
 
+# TEA-11: Minimum-necessary GitHub permissions manifest
+perms_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/installations/github/permissions")"
+echo "${perms_body}" | grep -q '"principle":"least_privilege"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: GitHub permissions endpoint missing least_privilege principle: ${perms_body}" >&2
+  exit 1
+}
+
+# TEA-11: Manual sync + branch/commit comparison + cross-org isolation
+sync_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"triggerType":"manual","branches":[{"name":"main","headSha":"aaa1111"},{"name":"develop","headSha":"bbb2222"}],"commits":[{"sha":"aaa1111","branch":"main","message":"base commit","addedFiles":["src/smoke.ts"]},{"sha":"bbb2222","branch":"develop","message":"feature commit","addedFiles":["src/feature.ts"],"modifiedFiles":["src/smoke.ts"]}]}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/sync")"
+echo "${sync_body}" | grep -q '"status":"synced"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: repository sync did not return synced status: ${sync_body}" >&2
+  exit 1
+}
+
+compare_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/compare?base=main&head=develop")"
+echo "${compare_body}" | grep -q 'src/feature.ts' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: repository compare missing src/feature.ts: ${compare_body}" >&2
+  exit 1
+}
+
+foreign_compare_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/compare?base=main&head=develop")"
+if [[ "${foreign_compare_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider repository compare access, got ${foreign_compare_code}" >&2
+  exit 1
+fi
+
+# TEA-11: Code analysis + knowledge graph search + cross-org isolation
+analysis_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"branch":"main","files":[{"path":"src/smoke.controller.ts","content":"import { Controller, Get } from \"@nestjs/common\";\n@Controller(\"smoke\")\nexport class SmokeController { @Get() ping() { return true; } }"},{"path":"db/smoke.sql","content":"CREATE TABLE smoke_items (id UUID PRIMARY KEY, name TEXT);"}]}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/analysis")"
+analysis_code="$(echo "${analysis_resp}" | tail -n 1)"
+analysis_body="$(echo "${analysis_resp}" | sed '$d')"
+if [[ "${analysis_code}" != "201" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 201 from code analysis, got ${analysis_code}: ${analysis_body}" >&2
+  exit 1
+fi
+echo "${analysis_body}" | grep -q 'NestJS' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: code analysis missing detected framework NestJS: ${analysis_body}" >&2
+  exit 1
+}
+
+graph_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/graph/search?q=smoke&nodeType=endpoint")"
+echo "${graph_body}" | grep -q 'GET /smoke' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: graph search missing GET /smoke endpoint node: ${graph_body}" >&2
+  exit 1
+}
+
+foreign_graph_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/graph/search?q=smoke")"
+if [[ "${foreign_graph_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider graph search access, got ${foreign_graph_code}" >&2
+  exit 1
+fi
+
+# TEA-11: Test generation across all 9 categories + cross-org isolation
+gen_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"categories":["unit","integration","api","e2e","regression","boundary","negative","error-handling","db-validation"]}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/test-generations")"
+gen_code="$(echo "${gen_resp}" | tail -n 1)"
+gen_body="$(echo "${gen_resp}" | sed '$d')"
+if [[ "${gen_code}" != "201" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 201 from test generation, got ${gen_code}: ${gen_body}" >&2
+  exit 1
+fi
+echo "${gen_body}" | grep -q '"validationStatus":"valid"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: test generation missing valid validationStatus: ${gen_body}" >&2
+  exit 1
+}
+echo "${gen_body}" | grep -q 'assertionBasis' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: test generation missing assertionBasis: ${gen_body}" >&2
+  exit 1
+}
+
+foreign_gen_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/test-generations")"
+if [[ "${foreign_gen_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider test generations access, got ${foreign_gen_code}" >&2
+  exit 1
+fi
+
 curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -X POST "${WEB_URL%/}/api/v1/auth/logout" || true
 rm -f "${COOKIE_JAR_3}"
 
@@ -722,6 +827,7 @@ for route in \
   /organizations \
   /repositories \
   /analysis \
+  /analysis/graph \
   /test-generation \
   /test-execution \
   /bug-detection \

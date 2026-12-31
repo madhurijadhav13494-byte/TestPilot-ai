@@ -16,14 +16,23 @@ import {
 import type { Response } from 'express';
 import { type AuthenticatedRequest, SessionAuthGuard } from '../auth';
 import { GithubInstallationsService } from './github-installations.service';
+import {
+  getGithubPermissionsManifest,
+  type GithubPermissionsManifest,
+} from './github-permissions';
 import { GithubRepositoriesService } from './github-repositories.service';
 import type {
   GithubInstallationsListResponse,
   GithubInstallationSummary,
   GithubInstallFlowResponse,
   RepositoriesListResponse,
+  RepositoryBranchSummary,
+  RepositoryCommitSummary,
+  RepositoryComparisonResponse,
   RepositoryEventsListResponse,
   RepositorySummary,
+  RepositorySyncResult,
+  RepositorySyncRunSummary,
 } from './github.types';
 
 @Controller()
@@ -33,6 +42,11 @@ export class GithubIntegrationController {
     private readonly installationsService: GithubInstallationsService,
     private readonly repositoriesService: GithubRepositoriesService,
   ) {}
+
+  @Get('installations/github/permissions')
+  getGithubPermissions(): GithubPermissionsManifest {
+    return getGithubPermissionsManifest();
+  }
 
   @Get('installations/github')
   async startGithubInstallation(
@@ -142,5 +156,65 @@ export class GithubIntegrationController {
       query,
       orgId,
     );
+  }
+
+  @Post('repositories/:repositoryId/sync')
+  @HttpCode(HttpStatus.OK)
+  syncRepository(
+    @Param('repositoryId') repositoryId: string,
+    @Body() body: unknown,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<RepositorySyncResult> {
+    return this.repositoriesService.syncRepository(req.authSession!.user.id, repositoryId, body);
+  }
+
+  @Post('orgs/:orgId/repositories/:repositoryId/sync')
+  @HttpCode(HttpStatus.OK)
+  syncOrgRepository(
+    @Param('orgId') orgId: string,
+    @Param('repositoryId') repositoryId: string,
+    @Body() body: unknown,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<RepositorySyncResult> {
+    return this.repositoriesService.syncRepository(
+      req.authSession!.user.id,
+      repositoryId,
+      body,
+      orgId,
+    );
+  }
+
+  @Get('repositories/:repositoryId/branches')
+  listRepositoryBranches(
+    @Param('repositoryId') repositoryId: string,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<{ repositoryId: string; branches: RepositoryBranchSummary[] }> {
+    return this.repositoriesService.listBranches(req.authSession!.user.id, repositoryId);
+  }
+
+  @Get('repositories/:repositoryId/commits')
+  listRepositoryCommits(
+    @Param('repositoryId') repositoryId: string,
+    @Query() query: Record<string, unknown>,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<{ repositoryId: string; commits: RepositoryCommitSummary[] }> {
+    return this.repositoriesService.listCommits(req.authSession!.user.id, repositoryId, query);
+  }
+
+  @Get('repositories/:repositoryId/sync-runs')
+  listRepositorySyncRuns(
+    @Param('repositoryId') repositoryId: string,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<{ repositoryId: string; syncRuns: RepositorySyncRunSummary[] }> {
+    return this.repositoriesService.listSyncRuns(req.authSession!.user.id, repositoryId);
+  }
+
+  @Get('repositories/:repositoryId/compare')
+  compareRepositoryRefs(
+    @Param('repositoryId') repositoryId: string,
+    @Query() query: Record<string, unknown>,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<RepositoryComparisonResponse> {
+    return this.repositoriesService.compareRefs(req.authSession!.user.id, repositoryId, query);
   }
 }

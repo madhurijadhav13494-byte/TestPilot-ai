@@ -12,6 +12,7 @@ import type { DatabaseService, ReleasableClient } from '../common/database';
 import { OrganizationsService } from '../organizations';
 import { updateSubscriptionSchema } from '../organizations/organizations.schemas';
 import { GithubInstallationsService } from './github-installations.service';
+import { getGithubPermissionsManifest } from './github-permissions';
 import { GithubRepositoriesService } from './github-repositories.service';
 import { GithubSyncService, parseGithubWebhookPayload } from './sync';
 import {
@@ -173,6 +174,30 @@ function createFakeGithubDb() {
     },
   ];
   const deliveries: StoredDelivery[] = [];
+  const branches: Array<{
+    id: string;
+    organization_id: string;
+    repository_id: string;
+    name: string;
+    head_sha: string | null;
+    is_default: boolean;
+    last_synced_at: Date;
+  }> = [];
+  const commits: Array<{
+    id: string;
+    organization_id: string;
+    repository_id: string;
+    sha: string;
+    branch: string | null;
+    message: string;
+    author_name: string | null;
+    committed_at: Date | null;
+    added_files: string[];
+    modified_files: string[];
+    removed_files: string[];
+    changed_files: string[];
+  }> = [];
+  const syncRuns: Array<Record<string, unknown>> = [];
 
   const query = async <T extends QueryResultRow = QueryResultRow>(
     text: string,
@@ -357,6 +382,16 @@ function createFakeGithubDb() {
       return makeResult([{ id: ev.id }] as unknown as T[]);
     }
 
+    if (sql.startsWith("UPDATE repositories SET sync_status = 'synced', sync_error = NULL, selected_branches")) {
+      const repo = repositories.find((r) => r.id === values[0] && r.organization_id === values[1]);
+      if (repo) {
+        repo.sync_status = 'synced';
+        repo.selected_branches = JSON.parse(String(values[2])) as string[];
+        repo.last_synced_at = new Date();
+      }
+      return makeResult((repo ? [repo] : []) as unknown as T[]);
+    }
+
     if (sql.startsWith("UPDATE repositories SET sync_status = 'synced'")) {
       const repo = repositories.find((r) => r.id === values[0] && r.organization_id === values[1]);
       if (repo) {
@@ -380,6 +415,86 @@ function createFakeGithubDb() {
         filtered = filtered.filter((e) => e.branch === values[3]);
       }
       return makeResult(filtered as unknown as T[]);
+    }
+
+    if (sql.startsWith('INSERT INTO repository_branches')) {
+      const existing = branches.find(
+        (b) => b.repository_id === values[1] && b.name === values[2],
+      );
+      if (existing) {
+        existing.head_sha = (values[3] as string | null) ?? existing.head_sha;
+        existing.is_default = Boolean(values[4]);
+        existing.last_synced_at = new Date();
+        return makeResult([existing] as unknown as T[]);
+      }
+      const row = {
+        id: `b1111111-1111-4111-8111-${String(++seq).padStart(12, '0')}`,
+        organization_id: String(values[0]),
+        repository_id: String(values[1]),
+        name: String(values[2]),
+        head_sha: (values[3] as string | null) ?? null,
+        is_default: Boolean(values[4]),
+        last_synced_at: new Date(),
+      };
+      branches.push(row);
+      return makeResult([row] as unknown as T[]);
+    }
+
+    if (sql.startsWith('INSERT INTO repository_commits')) {
+      const existing = commits.find((c) => c.repository_id === values[1] && c.sha === values[2]);
+      if (!existing) {
+        commits.push({
+          id: `c1111111-1111-4111-8111-${String(++seq).padStart(12, '0')}`,
+          organization_id: String(values[0]),
+          repository_id: String(values[1]),
+          sha: String(values[2]),
+          branch: (values[3] as string | null) ?? null,
+          message: String(values[4]),
+          author_name: (values[5] as string | null) ?? null,
+          committed_at: values[6] ? new Date(String(values[6])) : null,
+          added_files: JSON.parse(String(values[7])) as string[],
+          modified_files: JSON.parse(String(values[8])) as string[],
+          removed_files: JSON.parse(String(values[9])) as string[],
+          changed_files: JSON.parse(String(values[10])) as string[],
+        });
+      }
+      return makeResult([]);
+    }
+
+    if (sql.startsWith('INSERT INTO repository_sync_runs')) {
+      const row = {
+        id: `d1111111-1111-4111-8111-${String(++seq).padStart(12, '0')}`,
+        organization_id: String(values[0]),
+        repository_id: String(values[1]),
+        triggered_by: String(values[2]),
+        trigger_type: String(values[3]),
+        status: 'synced',
+        branches_synced: Number(values[4]),
+        commits_synced: Number(values[5]),
+        error: null,
+        started_at: new Date(),
+        finished_at: new Date(),
+      };
+      syncRuns.unshift(row);
+      return makeResult([row] as unknown as T[]);
+    }
+
+    if (sql.startsWith('SELECT id, organization_id, repository_id, name, head_sha, is_default')) {
+      return makeResult(
+        branches.filter((b) => b.repository_id === values[0] && b.organization_id === values[1]) as unknown as T[],
+      );
+    }
+
+    if (sql.startsWith('SELECT id, organization_id, repository_id, sha, branch, message')) {
+      return makeResult(
+        commits.filter((c) => c.repository_id === values[0] && c.organization_id === values[1]) as unknown as T[],
+      );
+    }
+
+    if (sql.startsWith('SELECT id, organization_id, repository_id, triggered_by, trigger_type')) {
+      return makeResult(
+        syncRuns.filter((r) => r.repository_id === values[0] && r.organization_id === values[1]) as unknown as T[],
+      );
     }
 
     throw new Error(`Unhandled SQL in github-integration.spec: ${sql}`);
@@ -618,5 +733,71 @@ describe('GitHub integration, webhooks, sync & isolation (T030-T035)', () => {
     expect(updateSubscriptionSchema.parse({ plan: 'agency', status: 'past_due' }).status).toBe(
       'past_due',
     );
+  });
+
+  it('exposes minimum-necessary GitHub permissions manifest (T036)', () => {
+    const manifest = getGithubPermissionsManifest();
+    expect(manifest.principle).toBe('least_privilege');
+    expect(manifest.permissionsMap).toEqual({
+      metadata: 'read',
+      contents: 'read',
+      pull_requests: 'write',
+      checks: 'write',
+    });
+    expect(manifest.excludedPermissions).toContain('contents:write');
+    expect(manifest.excludedPermissions).toContain('administration');
+    expect(manifest.oauthFallbackScopes).not.toContain('repo');
+  });
+
+  it('synchronizes branches/commits (manual & scheduled) and compares refs (Story 2.3)', async () => {
+    const db = createFakeGithubDb();
+    const orgs = new OrganizationsService(db.service);
+    const repos = new GithubRepositoriesService(db.service, orgs);
+    const repoAId = db.repositories[0].id;
+
+    // Viewer cannot sync
+    await expect(repos.syncRepository(USER_VIEWER_A, repoAId, {})).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+
+    const syncResult = await repos.syncRepository(USER_ADMIN_A, repoAId, {
+      triggerType: 'scheduled',
+      branches: [
+        { name: 'main', headSha: 'aaa1111' },
+        { name: 'develop', headSha: 'bbb2222' },
+      ],
+      commits: [
+        {
+          sha: 'aaa1111',
+          branch: 'main',
+          message: 'base commit',
+          addedFiles: ['src/base.ts'],
+        },
+        {
+          sha: 'bbb2222',
+          branch: 'develop',
+          message: 'feature commit',
+          addedFiles: ['src/feature.ts'],
+          modifiedFiles: ['src/base.ts'],
+        },
+      ],
+    });
+
+    expect(syncResult.syncRun.triggerType).toBe('scheduled');
+    expect(syncResult.branches.length).toBeGreaterThanOrEqual(2);
+    expect(syncResult.commitsSynced).toBeGreaterThanOrEqual(2);
+
+    const comparison = await repos.compareRefs(USER_ADMIN_A, repoAId, {
+      base: 'main',
+      head: 'develop',
+    });
+    expect(comparison.aheadCount).toBe(1);
+    expect(comparison.addedFiles).toContain('src/feature.ts');
+    expect(comparison.modifiedFiles).toContain('src/base.ts');
+
+    // Cross-org denied
+    await expect(
+      repos.compareRefs(USER_ADMIN_B, repoAId, { base: 'main', head: 'develop' }),
+    ).rejects.toBeInstanceOf(NotFoundException);
   });
 });

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
+import { AnalysisPage, KnowledgeGraphPage } from './pages/analysis';
 import { AuthPage, getCurrentSession, logoutUser, type AuthUser } from './pages/auth';
+import { GenerationPage } from './pages/generation';
 import { OrganizationsPage, OrgMembersPage } from './pages/orgs';
 import { RepositoriesPage, RepositoryEventsPage } from './pages/repos';
 import { applyThemeTokens, type ThemeMode } from './theme/tokens';
@@ -27,6 +29,7 @@ export type RoutePath =
   | '/'
   | '/login'
   | '/register'
+  | '/analysis/graph'
   | ModuleRoutePath
   | `/organizations/${string}/members`
   | `/repositories/${string}/events`;
@@ -322,6 +325,7 @@ function normalizeRoute(pathname: string): RoutePath {
   const clean = pathname.replace(/\/+$/, '') || '/';
   if (clean === '/login') return '/login';
   if (clean === '/register') return '/register';
+  if (clean === '/analysis/graph') return '/analysis/graph';
   if (/^\/organizations\/[^/]+\/members$/.test(clean)) {
     return clean as `/organizations/${string}/members`;
   }
@@ -1232,6 +1236,47 @@ export function App() {
               onOpenRepoEvents={(repositoryId) =>
                 navigate(`/repositories/${encodeURIComponent(repositoryId)}/events`)
               }
+              onOpenAnalysis={() => navigate('/analysis')}
+              onOpenGeneration={() => navigate('/test-generation')}
+            />
+          ) : route === '/analysis/graph' ? (
+            <KnowledgeGraphPage
+              currentUser={currentUser}
+              sessionLoading={sessionLoading}
+              onBack={() => navigate('/analysis')}
+              onNavigateLogin={() => {
+                setAuthNotice(null);
+                navigate('/login');
+              }}
+            />
+          ) : route === '/analysis' ? (
+            <AnalysisPage
+              currentUser={currentUser}
+              sessionLoading={sessionLoading}
+              onNavigateLogin={() => {
+                setAuthNotice(null);
+                navigate('/login');
+              }}
+              onNavigateRegister={() => {
+                setAuthNotice(null);
+                navigate('/register');
+              }}
+              onNavigateHome={() => navigate('/')}
+              onOpenGraph={() => navigate('/analysis/graph')}
+            />
+          ) : route === '/test-generation' ? (
+            <GenerationPage
+              currentUser={currentUser}
+              sessionLoading={sessionLoading}
+              onNavigateLogin={() => {
+                setAuthNotice(null);
+                navigate('/login');
+              }}
+              onNavigateRegister={() => {
+                setAuthNotice(null);
+                navigate('/register');
+              }}
+              onNavigateHome={() => navigate('/')}
             />
           ) : activeModule ? (
             <ModulePlaceholderPage module={activeModule} onNavigateHome={() => navigate('/')} />

@@ -1,7 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { AuthUser } from '../../auth';
 import {
+  compareRepositoryRefs,
+  listRepositoryBranches,
+  listRepositoryCommits,
   listRepositoryEvents,
+  syncRepository,
+  type RepositoryBranchSummary,
+  type RepositoryCommitSummary,
+  type RepositoryComparisonResponse,
   type RepositoryEventsListResponse,
   type RepositorySyncStatus,
 } from '../reposApi';
@@ -27,6 +34,15 @@ export function RepositoryEventsPage({
   onNavigateLogin,
 }: RepositoryEventsPageProps) {
   const [data, setData] = useState<RepositoryEventsListResponse | null>(null);
+  const [branches, setBranches] = useState<RepositoryBranchSummary[]>([]);
+  const [commits, setCommits] = useState<RepositoryCommitSummary[]>([]);
+  const [baseRef, setBaseRef] = useState('main');
+  const [headRef, setHeadRef] = useState('develop');
+  const [comparison, setComparison] = useState<RepositoryComparisonResponse | null>(null);
+  const [compareError, setCompareError] = useState<string | null>(null);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [isComparing, setIsComparing] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [eventType, setEventType] = useState('all');
   const [branchFilter, setBranchFilter] = useState('');
   const [loading, setLoading] = useState(true);
@@ -37,12 +53,14 @@ export function RepositoryEventsPage({
       setLoading(true);
       setError(null);
       try {
-        const result = await listRepositoryEvents(
-          repositoryId,
-          { eventType, branch: branchFilter },
-          signal,
-        );
+        const [result, branchList, commitList] = await Promise.all([
+          listRepositoryEvents(repositoryId, { eventType, branch: branchFilter }, signal),
+          listRepositoryBranches(repositoryId, signal).catch(() => []),
+          listRepositoryCommits(repositoryId, branchFilter || undefined, signal).catch(() => []),
+        ]);
         setData(result);
+        setBranches(branchList);
+        setCommits(commitList);
       } catch (err: unknown) {
         if (err instanceof DOMException && err.name === 'AbortError') {
           return;
@@ -54,6 +72,41 @@ export function RepositoryEventsPage({
     },
     [repositoryId, eventType, branchFilter],
   );
+
+  const handleSyncNow = async () => {
+    setIsSyncing(true);
+    setError(null);
+    setSyncNotice(null);
+    try {
+      const result = await syncRepository(repositoryId, { triggerType: 'manual' });
+      setBranches(result.branches);
+      setSyncNotice(
+        `Synced ${result.syncRun.branchesSynced} branch(es) and ${result.commitsSynced} commit(s).`,
+      );
+      await loadEvents();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to synchronize repository.');
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleCompare = async () => {
+    if (!baseRef.trim() || !headRef.trim()) {
+      setCompareError('Enter both base and head branch names or commit SHAs.');
+      return;
+    }
+    setIsComparing(true);
+    setCompareError(null);
+    try {
+      const result = await compareRepositoryRefs(repositoryId, baseRef.trim(), headRef.trim());
+      setComparison(result);
+    } catch (err: unknown) {
+      setCompareError(err instanceof Error ? err.message : 'Unable to compare refs.');
+    } finally {
+      setIsComparing(false);
+    }
+  };
 
   useEffect(() => {
     if (!currentUser) {
@@ -149,7 +202,85 @@ export function RepositoryEventsPage({
           >
             Refresh
           </button>
+          <button
+            type="button"
+            className="cta-button cta-button--primary"
+            disabled={isSyncing}
+            data-testid="events-sync-button"
+            onClick={() => void handleSyncNow()}
+          >
+            {isSyncing ? 'Syncing...' : 'Sync Now'}
+          </button>
         </div>
+      </article>
+
+      {syncNotice && (
+        <div className="auth-alert auth-alert--success" role="status" data-testid="events-sync-notice">
+          <span>{syncNotice}</span>
+        </div>
+      )}
+
+      <article className="status-card" data-testid="repo-compare-card">
+        <div className="status-card-header">
+          <h3 className="feature-card-title">Compare branches or commits</h3>
+          <span className="badge">
+            {branches.length} branches · {commits.length} commits
+          </span>
+        </div>
+        <div className="invite-form-grid">
+          <input
+            type="text"
+            className="auth-input"
+            placeholder="Base branch or SHA (e.g. main)"
+            aria-label="Base ref"
+            value={baseRef}
+            data-testid="compare-base-input"
+            onChange={(event) => setBaseRef(event.target.value)}
+          />
+          <input
+            type="text"
+            className="auth-input"
+            placeholder="Head branch or SHA (e.g. develop)"
+            aria-label="Head ref"
+            value={headRef}
+            data-testid="compare-head-input"
+            onChange={(event) => setHeadRef(event.target.value)}
+          />
+          <button
+            type="button"
+            className="cta-button cta-button--primary"
+            disabled={isComparing}
+            data-testid="compare-submit-button"
+            onClick={() => void handleCompare()}
+          >
+            {isComparing ? 'Comparing...' : 'Compare'}
+          </button>
+        </div>
+        {compareError && (
+          <p className="status-error-text" data-testid="compare-error">
+            {compareError}
+          </p>
+        )}
+        {comparison && (
+          <div data-testid="compare-results">
+            <p className="feature-card-body">
+              Comparing <code>{comparison.base}</code> → <code>{comparison.head}</code> · Ahead:{' '}
+              <strong>{comparison.aheadCount}</strong> · Behind:{' '}
+              <strong>{comparison.behindCount}</strong> · Changed files:{' '}
+              <strong>{comparison.changedFiles.length}</strong>
+            </p>
+            {comparison.files.length > 0 && (
+              <ul className="org-list" data-testid="compare-files-list">
+                {comparison.files.map((file) => (
+                  <li key={`${file.status}-${file.path}`} className="org-list-row">
+                    <code>{file.path}</code>
+                    <span className="badge">{file.status}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
       </article>
 
       {error && (

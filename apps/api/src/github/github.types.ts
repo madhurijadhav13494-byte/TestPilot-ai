@@ -117,3 +117,73 @@ export interface WebhookProcessResult {
   branch: string | null;
   commitSha: string | null;
 }
+
+export type SyncTriggerType = 'manual' | 'scheduled' | 'webhook';
+
+export interface RepositoryBranchSummary {
+  id: string;
+  organizationId: string;
+  repositoryId: string;
+  name: string;
+  headSha: string | null;
+  isDefault: boolean;
+  lastSyncedAt: string;
+}
+
+export interface RepositoryCommitSummary {
+  id: string;
+  organizationId: string;
+  repositoryId: string;
+  sha: string;
+  branch: string | null;
+  message: string;
+  authorName: string | null;
+  committedAt: string | null;
+  addedFiles: string[];
+  modifiedFiles: string[];
+  removedFiles: string[];
+  changedFiles: string[];
+}
+
+export interface RepositorySyncRunSummary {
+  id: string;
+  organizationId: string;
+  repositoryId: string;
+  triggeredBy: string | null;
+  triggerType: SyncTriggerType;
+  status: 'queued' | 'running' | 'synced' | 'error';
+  branchesSynced: number;
+  commitsSynced: number;
+  error: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+export interface RepositorySyncResult {
+  syncRun: RepositorySyncRunSummary;
+  repository: RepositorySummary;
+  branches: RepositoryBranchSummary[];
+  commitsSynced: number;
+}
+
+export interface RepositoryComparisonFile {
+  path: string;
+  status: 'added' | 'modified' | 'removed';
+}
+
+export interface RepositoryComparisonResponse {
+  repositoryId: string;
+  fullName: string;
+  base: string;
+  head: string;
+  baseResolvedSha: string | null;
+  headResolvedSha: string | null;
+  aheadCount: number;
+  behindCount: number;
+  addedFiles: string[];
+  modifiedFiles: string[];
+  removedFiles: string[];
+  changedFiles: string[];
+  files: RepositoryComparisonFile[];
+  commits: RepositoryCommitSummary[];
+}

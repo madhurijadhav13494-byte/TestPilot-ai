@@ -1,0 +1,201 @@
+export interface DetectedLanguage {
+  name: string;
+  fileCount: number;
+  percentage: number;
+  extensions: string[];
+}
+
+export interface DetectedFramework {
+  name: string;
+  category: string;
+  confidence: string;
+  evidence: string[];
+}
+
+export interface ParsedFunction {
+  name: string;
+  filePath: string;
+  lineStart: number;
+  lineEnd: number;
+  params: string[];
+  isAsync: boolean;
+  isExported: boolean;
+  language: string;
+  cyclomaticComplexity: number;
+}
+
+export interface ParsedClass {
+  name: string;
+  filePath: string;
+  lineStart: number;
+  lineEnd: number;
+  extendsName: string | null;
+  methods: string[];
+  isExported: boolean;
+  language: string;
+}
+
+export interface ModuleDependencyEdge {
+  fromFile: string;
+  toModule: string;
+  isInternal: boolean;
+  resolvedPath: string | null;
+}
+
+export interface IdentifiedEndpoint {
+  method: string;
+  path: string;
+  handler: string | null;
+  framework: string;
+  filePath: string;
+  line: number;
+}
+
+export interface IdentifiedModel {
+  name: string;
+  kind: string;
+  fields: string[];
+  filePath: string;
+  line: number;
+}
+
+export interface ComplexityReport {
+  totalFiles: number;
+  totalLines: number;
+  totalCodeLines: number;
+  averageCyclomaticComplexity: number;
+  maxCyclomaticComplexity: number;
+  averageMaintainabilityIndex: number;
+  highRiskFiles: string[];
+}
+
+export interface RepositoryAnalysisResponse {
+  id: string;
+  analysisId: string;
+  organizationId: string;
+  repositoryId: string;
+  workerJobId: string | null;
+  branch: string;
+  commitSha: string | null;
+  status: string;
+  languages: DetectedLanguage[];
+  frameworks: DetectedFramework[];
+  functions: ParsedFunction[];
+  classes: ParsedClass[];
+  dependencies: ModuleDependencyEdge[];
+  endpoints: IdentifiedEndpoint[];
+  models: IdentifiedModel[];
+  complexity: ComplexityReport;
+  summary: {
+    filesAnalyzed: number;
+    functionsCount: number;
+    classesCount: number;
+    dependenciesCount: number;
+    endpointsCount: number;
+    modelsCount: number;
+    nodesCount: number;
+    edgesCount: number;
+  };
+  createdAt: string;
+}
+
+export interface CodeNodeSummary {
+  id: string;
+  nodeType: string;
+  name: string;
+  qualifiedName: string;
+  filePath: string;
+  lineStart: number | null;
+  lineEnd: number | null;
+  language: string | null;
+  metadata: Record<string, unknown>;
+}
+
+export interface CodeEdgeSummary {
+  id: string;
+  sourceNodeId: string;
+  targetNodeId: string;
+  edgeType: string;
+}
+
+export interface GraphSearchResponse {
+  repositoryId: string;
+  query: string;
+  nodeType: string | null;
+  language: string | null;
+  totalNodes: number;
+  nodes: CodeNodeSummary[];
+  edges: CodeEdgeSummary[];
+}
+
+async function parseError(res: Response, fallback: string): Promise<Error> {
+  try {
+    const body = (await res.json()) as { message?: string | string[] };
+    const message = Array.isArray(body.message)
+      ? (body.message[0] ?? fallback)
+      : typeof body.message === 'string' && body.message.trim().length > 0
+        ? body.message
+        : fallback;
+    return new Error(message);
+  } catch {
+    return new Error(fallback);
+  }
+}
+
+export async function runRepositoryAnalysis(
+  repositoryId: string,
+  input: {
+    branch: string;
+    files?: Array<{ path: string; content: string }>;
+  },
+): Promise<RepositoryAnalysisResponse> {
+  const res = await fetch(`/api/v1/repositories/${encodeURIComponent(repositoryId)}/analysis`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(input),
+  });
+  if (!res.ok) {
+    throw await parseError(res, 'Unable to run repository analysis.');
+  }
+  return (await res.json()) as RepositoryAnalysisResponse;
+}
+
+export async function listRepositoryAnalyses(
+  repositoryId: string,
+  signal?: AbortSignal,
+): Promise<RepositoryAnalysisResponse[]> {
+  const res = await fetch(`/api/v1/repositories/${encodeURIComponent(repositoryId)}/analysis`, {
+    credentials: 'include',
+    signal,
+  });
+  if (!res.ok) {
+    throw await parseError(res, 'Unable to load repository analyses.');
+  }
+  const data = (await res.json()) as { analyses: RepositoryAnalysisResponse[] };
+  return Array.isArray(data.analyses) ? data.analyses : [];
+}
+
+export async function searchKnowledgeGraph(
+  repositoryId: string,
+  params: { q?: string; nodeType?: string; language?: string; limit?: number } = {},
+  signal?: AbortSignal,
+): Promise<GraphSearchResponse> {
+  const search = new URLSearchParams();
+  if (params.q && params.q.trim()) search.set('q', params.q.trim());
+  if (params.nodeType && params.nodeType !== 'all') search.set('nodeType', params.nodeType);
+  if (params.language && params.language.trim()) search.set('language', params.language.trim());
+  if (params.limit) search.set('limit', String(params.limit));
+  const suffix = search.toString() ? `?${search.toString()}` : '';
+  const res = await fetch(
+    `/api/v1/repositories/${encodeURIComponent(repositoryId)}/graph/search${suffix}`,
+    {
+      credentials: 'include',
+      signal,
+    },
+  );
+  if (!res.ok) {
+    throw await parseError(res, 'Unable to search knowledge graph.');
+  }
+  return (await res.json()) as GraphSearchResponse;
+}

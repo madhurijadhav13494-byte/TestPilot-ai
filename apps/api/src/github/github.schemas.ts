@@ -79,3 +79,41 @@ export const listEventsQuerySchema = z.object({
   branch: z.string().trim().min(1).max(255).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
 });
+
+export const syncRepositorySchema = z.object({
+  triggerType: z.enum(['manual', 'scheduled']).default('manual'),
+  branches: z
+    .array(
+      z.object({
+        name: branchNameSchema,
+        headSha: z.string().trim().min(1).max(64).nullable().optional(),
+      }),
+    )
+    .max(100)
+    .optional(),
+  commits: z
+    .array(
+      z.object({
+        sha: z.string().trim().min(1).max(64),
+        branch: branchNameSchema.optional(),
+        message: z.string().max(2000).default(''),
+        authorName: z.string().max(255).nullable().optional(),
+        committedAt: z.string().datetime().nullable().optional(),
+        addedFiles: z.array(z.string().min(1).max(512)).max(500).default([]),
+        modifiedFiles: z.array(z.string().min(1).max(512)).max(500).default([]),
+        removedFiles: z.array(z.string().min(1).max(512)).max(500).default([]),
+      }),
+    )
+    .max(200)
+    .optional(),
+});
+
+export const listCommitsQuerySchema = z.object({
+  branch: z.string().trim().min(1).max(255).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+});
+
+export const compareRefsQuerySchema = z.object({
+  base: z.string().trim().min(1, 'base ref or commit SHA is required').max(255),
+  head: z.string().trim().min(1, 'head ref or commit SHA is required').max(255),
+});

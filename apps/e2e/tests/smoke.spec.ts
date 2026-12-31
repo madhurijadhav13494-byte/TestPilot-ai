@@ -196,7 +196,30 @@ test.describe('TesyPilot AI platform smoke', () => {
     await expect(page).toHaveURL(/\/repositories\/[^/]+\/events$/);
     await expect(page.getByTestId('repo-events-page')).toBeVisible();
     await expect(page.getByTestId('events-type-filter')).toBeVisible();
+    await expect(page.getByTestId('repo-compare-card')).toBeVisible();
+    await page.getByTestId('events-sync-button').click();
+    await expect(page.getByTestId('events-sync-notice')).toBeVisible();
     await expect(page.getByTestId('repo-events-empty')).toBeVisible();
+
+    // Navigate to Code Analysis and Knowledge Graph Search from sidebar
+    await page.getByTestId('sidebar-link-analysis').click();
+    await expect(page).toHaveURL(/\/analysis$/);
+    await expect(page.getByTestId('module-page-analysis')).toBeVisible();
+    await expect(page.getByTestId('run-analysis-button')).toBeVisible();
+    await page.getByTestId('run-analysis-button').click();
+    await expect(page.getByTestId('analysis-results-grid')).toBeVisible();
+
+    await page.getByTestId('open-knowledge-graph-button').click();
+    await expect(page).toHaveURL(/\/analysis\/graph$/);
+    await expect(page.getByTestId('graph-search-page')).toBeVisible();
+
+    // Navigate to Test Generation and generate tests
+    await page.getByTestId('sidebar-link-test-generation').click();
+    await expect(page).toHaveURL(/\/test-generation$/);
+    await expect(page.getByTestId('module-page-test-generation')).toBeVisible();
+    await page.getByTestId('generate-tests-button').click();
+    await expect(page.getByTestId('generation-review-card')).toBeVisible();
+    await expect(page.getByTestId('generation-validation-status')).toBeVisible();
   });
 
   test('toggles light and dark theme and persists across reloads', async ({ page }) => {

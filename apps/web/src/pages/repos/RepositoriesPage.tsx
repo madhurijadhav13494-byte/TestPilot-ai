@@ -5,10 +5,13 @@ import {
   connectRepository,
   disconnectRepository,
   getGithubInstallFlow,
+  getGithubPermissions,
   listRepositories,
   registerInstallation,
+  syncRepository,
   updateRepository,
   type GithubInstallFlowResponse,
+  type GithubPermissionsManifest,
   type RepositorySummary,
   type RepositorySyncStatus,
 } from './reposApi';
@@ -21,6 +24,8 @@ export interface RepositoriesPageProps {
   onNavigateHome: () => void;
   onNavigateOrganizations: () => void;
   onOpenRepoEvents: (repositoryId: string) => void;
+  onOpenAnalysis?: () => void;
+  onOpenGeneration?: () => void;
 }
 
 function parseBranchList(raw: string, fallback: string): string[] {
@@ -49,10 +54,13 @@ export function RepositoriesPage({
   onNavigateHome,
   onNavigateOrganizations,
   onOpenRepoEvents,
+  onOpenAnalysis,
+  onOpenGeneration,
 }: RepositoriesPageProps) {
   const [organizations, setOrganizations] = useState<OrganizationSummary[]>([]);
   const [selectedOrgId, setSelectedOrgId] = useState<string>('');
   const [installFlow, setInstallFlow] = useState<GithubInstallFlowResponse | null>(null);
+  const [permissions, setPermissions] = useState<GithubPermissionsManifest | null>(null);
   const [repositories, setRepositories] = useState<RepositorySummary[]>([]);
   const [branchDrafts, setBranchDrafts] = useState<Record<string, string>>({});
 
@@ -75,11 +83,13 @@ export function RepositoriesPage({
     setLoading(true);
     setError(null);
     try {
-      const [flow, repos] = await Promise.all([
+      const [flow, repos, perms] = await Promise.all([
         getGithubInstallFlow(orgId, signal),
         listRepositories(orgId, signal),
+        getGithubPermissions(signal).catch(() => null),
       ]);
       setInstallFlow(flow);
+      setPermissions(perms);
       setRepositories(repos);
       const nextDrafts: Record<string, string> = {};
       for (const repo of repos) {
@@ -252,6 +262,25 @@ export function RepositoriesPage({
       setNotice(`Updated tracked branches for "${updated.fullName}".`);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unable to update branches.');
+    } finally {
+      setBusyRepoId(null);
+    }
+  };
+
+  const handleSyncRepository = async (repo: RepositorySummary) => {
+    setBusyRepoId(repo.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await syncRepository(repo.id, { triggerType: 'manual' });
+      setRepositories((prev) =>
+        prev.map((item) => (item.id === repo.id ? result.repository : item)),
+      );
+      setNotice(
+        `Synchronized "${repo.fullName}": ${result.syncRun.branchesSynced} branch(es), ${result.commitsSynced} commit(s).`,
+      );
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to synchronize repository.');
     } finally {
       setBusyRepoId(null);
     }
@@ -439,6 +468,17 @@ export function RepositoriesPage({
                 <p className="feature-card-body">
                   {installFlow?.message ?? 'Install the GitHub App to synchronize repositories.'}
                 </p>
+
+                {permissions && Array.isArray(permissions.repositoryPermissions) && (
+                  <div className="hero-badge-row" data-testid="github-min-permissions">
+                    <span className="badge">Least privilege</span>
+                    {permissions.repositoryPermissions.map((perm) => (
+                      <span key={perm.name} className="module-planned-item">
+                        {perm.name}: {perm.level}
+                      </span>
+                    ))}
+                  </div>
+                )}
 
                 {installFlow?.installUrl && (
                   <div className="hero-actions">
@@ -641,6 +681,17 @@ export function RepositoriesPage({
                           )}
                         </div>
                         <div className="hero-actions">
+                          {activeOrg?.role !== 'viewer' && (
+                            <button
+                              type="button"
+                              className="refresh-button"
+                              disabled={busyRepoId === repo.id}
+                              data-testid={`repo-sync-button-${repo.id}`}
+                              onClick={() => void handleSyncRepository(repo)}
+                            >
+                              {busyRepoId === repo.id ? 'Syncing...' : 'Sync Now'}
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="cta-button cta-button--primary"
@@ -649,6 +700,26 @@ export function RepositoriesPage({
                           >
                             View Events
                           </button>
+                          {onOpenAnalysis && (
+                            <button
+                              type="button"
+                              className="refresh-button"
+                              data-testid={`repo-analysis-button-${repo.id}`}
+                              onClick={onOpenAnalysis}
+                            >
+                              Code Analysis
+                            </button>
+                          )}
+                          {onOpenGeneration && (
+                            <button
+                              type="button"
+                              className="refresh-button"
+                              data-testid={`repo-generation-button-${repo.id}`}
+                              onClick={onOpenGeneration}
+                            >
+                              Generate Tests
+                            </button>
+                          )}
                           {canEdit && (
                             <button
                               type="button"

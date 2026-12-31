@@ -257,3 +257,163 @@ export async function listRepositoryEvents(
   }
   return (await res.json()) as RepositoryEventsListResponse;
 }
+
+export interface GithubPermissionsManifest {
+  principle: 'least_privilege';
+  documentPath: string;
+  repositoryPermissions: Array<{ name: string; level: 'read' | 'write'; reason: string }>;
+  permissionsMap: Record<string, 'read' | 'write'>;
+  excludedPermissions: string[];
+  oauthFallbackScopes: string[];
+  webhookEvents: string[];
+}
+
+export interface RepositoryBranchSummary {
+  id: string;
+  organizationId: string;
+  repositoryId: string;
+  name: string;
+  headSha: string | null;
+  isDefault: boolean;
+  lastSyncedAt: string;
+}
+
+export interface RepositoryCommitSummary {
+  id: string;
+  organizationId: string;
+  repositoryId: string;
+  sha: string;
+  branch: string | null;
+  message: string;
+  authorName: string | null;
+  committedAt: string | null;
+  addedFiles: string[];
+  modifiedFiles: string[];
+  removedFiles: string[];
+  changedFiles: string[];
+}
+
+export interface RepositorySyncResult {
+  syncRun: {
+    id: string;
+    triggerType: 'manual' | 'scheduled' | 'webhook';
+    status: string;
+    branchesSynced: number;
+    commitsSynced: number;
+    finishedAt: string | null;
+  };
+  repository: RepositorySummary;
+  branches: RepositoryBranchSummary[];
+  commitsSynced: number;
+}
+
+export interface RepositoryComparisonResponse {
+  repositoryId: string;
+  fullName: string;
+  base: string;
+  head: string;
+  baseResolvedSha: string | null;
+  headResolvedSha: string | null;
+  aheadCount: number;
+  behindCount: number;
+  addedFiles: string[];
+  modifiedFiles: string[];
+  removedFiles: string[];
+  changedFiles: string[];
+  files: Array<{ path: string; status: 'added' | 'modified' | 'removed' }>;
+  commits: RepositoryCommitSummary[];
+}
+
+export async function getGithubPermissions(
+  signal?: AbortSignal,
+): Promise<GithubPermissionsManifest | null> {
+  const res = await fetch('/api/v1/installations/github/permissions', {
+    credentials: 'include',
+    signal,
+  });
+  if (!res.ok) {
+    throw await parseError(res, 'Unable to load GitHub permissions policy.');
+  }
+  const data = (await res.json()) as Partial<GithubPermissionsManifest>;
+  if (!Array.isArray(data.repositoryPermissions)) {
+    return null;
+  }
+  return data as GithubPermissionsManifest;
+}
+
+export async function syncRepository(
+  repositoryId: string,
+  input: { triggerType?: 'manual' | 'scheduled' } = { triggerType: 'manual' },
+): Promise<RepositorySyncResult> {
+  const res = await fetch(
+    `/api/v1/repositories/${encodeURIComponent(repositoryId)}/sync`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(input),
+    },
+  );
+  if (!res.ok) {
+    throw await parseError(res, 'Unable to synchronize repository.');
+  }
+  return (await res.json()) as RepositorySyncResult;
+}
+
+export async function listRepositoryBranches(
+  repositoryId: string,
+  signal?: AbortSignal,
+): Promise<RepositoryBranchSummary[]> {
+  const res = await fetch(
+    `/api/v1/repositories/${encodeURIComponent(repositoryId)}/branches`,
+    {
+      credentials: 'include',
+      signal,
+    },
+  );
+  if (!res.ok) {
+    throw await parseError(res, 'Unable to load repository branches.');
+  }
+  const data = (await res.json()) as { branches: RepositoryBranchSummary[] };
+  return Array.isArray(data.branches) ? data.branches : [];
+}
+
+export async function listRepositoryCommits(
+  repositoryId: string,
+  branch?: string,
+  signal?: AbortSignal,
+): Promise<RepositoryCommitSummary[]> {
+  const query = branch ? `?branch=${encodeURIComponent(branch)}` : '';
+  const res = await fetch(
+    `/api/v1/repositories/${encodeURIComponent(repositoryId)}/commits${query}`,
+    {
+      credentials: 'include',
+      signal,
+    },
+  );
+  if (!res.ok) {
+    throw await parseError(res, 'Unable to load repository commits.');
+  }
+  const data = (await res.json()) as { commits: RepositoryCommitSummary[] };
+  return Array.isArray(data.commits) ? data.commits : [];
+}
+
+export async function compareRepositoryRefs(
+  repositoryId: string,
+  base: string,
+  head: string,
+  signal?: AbortSignal,
+): Promise<RepositoryComparisonResponse> {
+  const query = new URLSearchParams({ base, head }).toString();
+  const res = await fetch(
+    `/api/v1/repositories/${encodeURIComponent(repositoryId)}/compare?${query}`,
+    {
+      credentials: 'include',
+      signal,
+    },
+  );
+  if (!res.ok) {
+    throw await parseError(res, 'Unable to compare branches or commits.');
+  }
+  return (await res.json()) as RepositoryComparisonResponse;
+}
