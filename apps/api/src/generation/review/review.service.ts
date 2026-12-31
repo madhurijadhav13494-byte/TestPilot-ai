@@ -8,6 +8,7 @@ import { DatabaseService } from '../../common/database';
 import { assertValidOrganizationId } from '../../common/rbac';
 import { OrganizationsService } from '../../organizations';
 import type { GeneratedTestCase, TestValidationStatus } from '../generation.types';
+import type { AssertionBasisRecord } from '../oracles';
 import { approveOrRejectTestsSchema, saveApprovedTestsSchema } from './review.schemas';
 import type {
   ReviewQueueSummary,
@@ -150,6 +151,9 @@ export class GenerationReviewService {
         saved: savedTestIds.length,
       },
       tests,
+      assertionBasisRecords: Array.isArray(generation.assertion_basis)
+        ? (generation.assertion_basis as unknown as AssertionBasisRecord[])
+        : [],
       savedTestIds,
     };
   }

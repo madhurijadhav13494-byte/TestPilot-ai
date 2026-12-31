@@ -16,6 +16,7 @@ import { GenerationModule } from './generation';
 import { GithubIntegrationModule } from './github';
 import { IssuesModule } from './issues';
 import { OrganizationsModule } from './organizations';
+import { RegressionModule } from './regression';
 import { RepairApprovalModule } from './repair';
 
 @Module({
@@ -32,6 +33,7 @@ import { RepairApprovalModule } from './repair';
     ExecutionModule,
     AnalysisModule,
     GenerationModule,
+    RegressionModule,
     IssuesModule,
     ApiTestsModule,
     RepairApprovalModule,

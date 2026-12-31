@@ -10,6 +10,7 @@ export const createTestGenerationSchema = z.object({
     .default([...TEST_CATEGORIES]),
   framework: z.enum(['vitest', 'jest', 'pytest', 'go-test', 'playwright']).optional(),
   targetFiles: z.array(z.string().trim().min(1).max(512)).max(50).optional(),
+  requirements: z.array(z.string().trim().min(1).max(500)).max(50).optional(),
 });
 
 export const reviewTestGenerationSchema = z.object({

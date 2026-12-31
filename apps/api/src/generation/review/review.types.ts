@@ -1,4 +1,5 @@
 import type { GeneratedTestCase, TestValidationStatus } from '../generation.types';
+import type { AssertionBasisRecord } from '../oracles';
 
 export interface SavedRepositoryTest {
   id: string;
@@ -35,6 +36,7 @@ export interface ReviewQueueSummary {
     saved: number;
   };
   tests: GeneratedTestCase[];
+  assertionBasisRecords: AssertionBasisRecord[];
   savedTestIds: string[];
 }
 

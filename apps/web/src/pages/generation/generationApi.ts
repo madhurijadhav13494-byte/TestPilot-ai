@@ -37,6 +37,34 @@ export interface TestGenerationConventions {
   reusedFromAnalysis: boolean;
 }
 
+export type OracleSourceType =
+  | 'requirement'
+  | 'existing_behavior'
+  | 'independent_oracle'
+  | 'contract_schema'
+  | 'analysis_context';
+
+export interface OracleCheckDetail {
+  source: OracleSourceType;
+  passed: boolean;
+  evidence: string;
+  note?: string;
+}
+
+export interface AssertionBasisRecord {
+  testId: string;
+  category: string;
+  targetSymbol: string;
+  assertionBasis: string;
+  oracleSources: OracleSourceType[];
+  checks: OracleCheckDetail[];
+  confidence: 'high' | 'medium' | 'low';
+  isIndependent: boolean;
+  isTautological: boolean;
+  valid: boolean;
+  warnings: string[];
+}
+
 export interface TestGenerationResponse {
   id: string;
   generationId: string;
@@ -49,6 +77,7 @@ export interface TestGenerationResponse {
   status: 'generated' | 'validated' | 'approved' | 'rejected';
   validationStatus: 'valid' | 'warning' | 'invalid';
   validationIssues: string[];
+  assertionBasisRecords?: AssertionBasisRecord[];
   conventionsUsed: TestGenerationConventions;
   generatedTests: GeneratedTestCase[];
   createdAt: string;
@@ -74,6 +103,7 @@ export async function createTestGeneration(
     categories: TestCategory[];
     framework?: string;
     analysisId?: string;
+    requirements?: string[];
   },
 ): Promise<TestGenerationResponse> {
   const res = await fetch(

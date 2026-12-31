@@ -231,6 +231,10 @@ echo "${db_body}" | grep -q '0008_api_tests_and_repair_approvals.sql' || {
   echo "FAIL: api tests and repair approvals migration not applied: ${db_body}" >&2
   exit 1
 }
+echo "${db_body}" | grep -q '0010_regression_selections.sql' || {
+  echo "FAIL: regression selections migration not applied: ${db_body}" >&2
+  exit 1
+}
 
 echo "Checking web health at ${WEB_URL}/health..."
 web_health="$(curl -fsS --max-time 10 "${WEB_URL%/}/health")"
@@ -718,10 +722,10 @@ if [[ "${foreign_graph_code}" != "404" ]]; then
   exit 1
 fi
 
-# TEA-11 / TEA-13: Test generation across all 9 categories + oracle assertion basis + review/save-approved
+# TEA-11 / TEA-13 / TEA-16: Test generation across all 9 categories + oracle assertion basis + review/save-approved
 gen_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
   -X POST -H 'Content-Type: application/json' \
-  -d '{"categories":["unit","integration","api","e2e","regression","boundary","negative","error-handling","db-validation"]}' \
+  -d '{"categories":["unit","integration","api","e2e","regression","boundary","negative","error-handling","db-validation"],"requirements":["FR-019: GET /smoke returns expected response contract"]}' \
   "${WEB_URL%/}/api/v1/repositories/${repo_id}/test-generations")"
 gen_code="$(echo "${gen_resp}" | tail -n 1)"
 gen_body="$(echo "${gen_resp}" | sed '$d')"
@@ -735,13 +739,26 @@ echo "${gen_body}" | grep -q '"validationStatus":"valid"' || {
   echo "FAIL: test generation missing valid validationStatus: ${gen_body}" >&2
   exit 1
 }
-echo "${gen_body}" | grep -q 'assertionBasis' || {
+echo "${gen_body}" | grep -q 'assertionBasisRecords' || {
   rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
-  echo "FAIL: test generation missing assertionBasis: ${gen_body}" >&2
+  echo "FAIL: test generation missing assertionBasisRecords: ${gen_body}" >&2
+  exit 1
+}
+echo "${gen_body}" | grep -q 'independent_oracle' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: test generation missing independent_oracle assertion check: ${gen_body}" >&2
   exit 1
 }
 gen_id="$(echo "${gen_body}" | sed -n 's/.*"generationId":"\([^"]*\)".*/\1/p' | head -n 1)"
 if [[ -n "${gen_id}" ]]; then
+  # TEA-16: Verify reviewer queue surfaces assertionBasisRecords
+  review_queue_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+    "${WEB_URL%/}/api/v1/repositories/${repo_id}/test-generations/${gen_id}/review")"
+  echo "${review_queue_body}" | grep -q 'assertionBasisRecords' || {
+    rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+    echo "FAIL: review queue missing assertionBasisRecords: ${review_queue_body}" >&2
+    exit 1
+  }
   # Cannot save unapproved tests
   unapproved_save_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' \
     -X POST -H 'Content-Type: application/json' -d '{}' \
@@ -1029,6 +1046,60 @@ foreign_impact_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null 
 if [[ "${foreign_impact_code}" != "404" ]]; then
   rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
   echo "FAIL: expected 404 for outsider impact analysis access, got ${foreign_impact_code}" >&2
+  exit 1
+fi
+
+# TEA-16: Regression selection API (T071-T073) with smart & full modes + cross-org isolation
+reg_smart_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"mode":"smart","baseRef":"main","headRef":"develop","changedFiles":["src/smoke.controller.ts"]}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/regression-selection")"
+reg_smart_code="$(echo "${reg_smart_resp}" | tail -n 1)"
+reg_smart_body="$(echo "${reg_smart_resp}" | sed '$d')"
+if [[ "${reg_smart_code}" != "201" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 201 from smart regression selection, got ${reg_smart_code}: ${reg_smart_body}" >&2
+  exit 1
+fi
+echo "${reg_smart_body}" | grep -q '"mode":"smart"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: regression selection missing smart mode: ${reg_smart_body}" >&2
+  exit 1
+}
+echo "${reg_smart_body}" | grep -q '"selectedTests":\[' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: regression selection missing selectedTests array: ${reg_smart_body}" >&2
+  exit 1
+}
+echo "${reg_smart_body}" | grep -q '"rationale":"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: regression selection missing rationale: ${reg_smart_body}" >&2
+  exit 1
+}
+
+reg_full_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"mode":"full","baseRef":"main","headRef":"develop","changedFiles":["src/smoke.controller.ts"]}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/regression-selection")"
+echo "${reg_full_body}" | grep -q '"mode":"full"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: full-suite regression selection missing full mode: ${reg_full_body}" >&2
+  exit 1
+}
+
+reg_list_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/regression-selection")"
+echo "${reg_list_body}" | grep -q '"selections":\[' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: regression selection list missing selections array: ${reg_list_body}" >&2
+  exit 1
+}
+
+foreign_reg_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/regression-selection")"
+if [[ "${foreign_reg_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider regression selection access, got ${foreign_reg_code}" >&2
   exit 1
 fi
 

@@ -45,6 +45,7 @@ export function GenerationPage({
     ...ALL_TEST_CATEGORIES,
   ]);
   const [framework, setFramework] = useState('');
+  const [requirementsText, setRequirementsText] = useState('');
   const [generations, setGenerations] = useState<TestGenerationResponse[]>([]);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
@@ -141,9 +142,14 @@ export function GenerationPage({
     setError(null);
     setNotice(null);
     try {
+      const requirements = requirementsText
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0);
       const created = await createTestGeneration(selectedRepoId, {
         categories: selectedCategories,
         ...(framework ? { framework } : {}),
+        ...(requirements.length > 0 ? { requirements } : {}),
       });
       setGenerations((prev) => [created, ...prev.filter((g) => g.id !== created.id)]);
       setNotice(
@@ -328,6 +334,21 @@ export function GenerationPage({
                 </label>
               ))}
             </div>
+            <div style={{ marginTop: '0.75rem' }}>
+              <label className="feature-card-body" htmlFor="generation-requirements-input">
+                Optional requirements / acceptance criteria (one per line for oracle validation)
+              </label>
+              <textarea
+                id="generation-requirements-input"
+                className="auth-input"
+                rows={2}
+                placeholder="e.g. FR-019: GET /smoke returns 200 with ok status"
+                value={requirementsText}
+                data-testid="generation-requirements-input"
+                onChange={(event) => setRequirementsText(event.target.value)}
+                style={{ width: '100%', marginTop: '0.35rem', resize: 'vertical' }}
+              />
+            </div>
           </article>
 
           {loading ? (
@@ -382,59 +403,120 @@ export function GenerationPage({
               </div>
 
               <ul className="org-list" data-testid="generated-tests-list">
-                {latest.generatedTests.map((tc) => (
-                  <li key={tc.id} className="org-list-row" data-testid={`generated-test-${tc.id}`}>
-                    <div style={{ width: '100%' }}>
-                      <div className="hero-badge-row">
-                        <span className="badge">{tc.category}</span>
-                        <span className={statusPill(tc.validationStatus)}>
-                          {tc.validationStatus}
-                        </span>
-                        <span className={statusPill(tc.reviewStatus)}>{tc.reviewStatus}</span>
-                        <strong>{tc.title}</strong>
-                      </div>
-                      <p className="feature-card-body">
-                        File: <code>{tc.filePath}</code> · Target: <code>{tc.targetSymbol}</code>
-                      </p>
-                      <p
-                        className="feature-card-body"
-                        data-testid={`assertion-basis-${tc.category}`}
-                      >
-                        <strong>Assertion basis:</strong> {tc.assertionBasis}
-                      </p>
-                      <pre
-                        style={{
-                          overflowX: 'auto',
-                          padding: '0.75rem',
-                          borderRadius: '8px',
-                          background: 'var(--bg-tertiary)',
-                          fontFamily: 'var(--font-mono)',
-                          fontSize: '0.75rem',
-                        }}
-                      >
-                        <code>{tc.code}</code>
-                      </pre>
-                      <div className="hero-actions">
-                        <button
-                          type="button"
-                          className="refresh-button"
-                          disabled={busyTestId === tc.id}
-                          onClick={() => void handleReview(latest.id, 'approved', tc.id)}
+                {latest.generatedTests.map((tc) => {
+                  const oracleRecord = latest.assertionBasisRecords?.find(
+                    (rec) => rec.testId === tc.id,
+                  );
+                  return (
+                    <li key={tc.id} className="org-list-row" data-testid={`generated-test-${tc.id}`}>
+                      <div style={{ width: '100%' }}>
+                        <div className="hero-badge-row">
+                          <span className="badge">{tc.category}</span>
+                          <span className={statusPill(tc.validationStatus)}>
+                            {tc.validationStatus}
+                          </span>
+                          <span className={statusPill(tc.reviewStatus)}>{tc.reviewStatus}</span>
+                          {oracleRecord && (
+                            <span
+                              className={statusPill(
+                                oracleRecord.valid && !oracleRecord.isTautological
+                                  ? 'valid'
+                                  : 'invalid',
+                              )}
+                              data-testid={`oracle-confidence-${tc.id}`}
+                            >
+                              oracle: {oracleRecord.confidence}
+                            </span>
+                          )}
+                          <strong>{tc.title}</strong>
+                        </div>
+                        <p className="feature-card-body">
+                          File: <code>{tc.filePath}</code> · Target: <code>{tc.targetSymbol}</code>
+                        </p>
+                        <p
+                          className="feature-card-body"
+                          data-testid={`assertion-basis-${tc.category}`}
                         >
-                          Approve
-                        </button>
-                        <button
-                          type="button"
-                          className="refresh-button"
-                          disabled={busyTestId === tc.id}
-                          onClick={() => void handleReview(latest.id, 'rejected', tc.id)}
+                          <strong>Assertion basis:</strong> {tc.assertionBasis}
+                        </p>
+                        {oracleRecord && (
+                          <div
+                            data-testid={`assertion-oracle-panel-${tc.id}`}
+                            style={{
+                              margin: '0.5rem 0',
+                              padding: '0.65rem 0.75rem',
+                              borderRadius: '8px',
+                              border: '1px solid var(--border-color)',
+                              background: 'var(--bg-secondary)',
+                            }}
+                          >
+                            <div className="hero-badge-row" style={{ marginBottom: '0.35rem' }}>
+                              <strong style={{ fontSize: '0.8rem' }}>Oracle Validation:</strong>
+                              {oracleRecord.oracleSources.map((source) => (
+                                <span key={source} className="badge">
+                                  {source.replace(/_/g, ' ')}
+                                </span>
+                              ))}
+                              {oracleRecord.isTautological && (
+                                <span className="status-pill status-pill--error">tautological</span>
+                              )}
+                              {oracleRecord.isIndependent && !oracleRecord.isTautological && (
+                                <span className="status-pill status-pill--ok">independent</span>
+                              )}
+                            </div>
+                            <ul style={{ margin: 0, paddingLeft: '1.1rem', fontSize: '0.8rem' }}>
+                              {oracleRecord.checks.map((check, idx) => (
+                                <li key={`${check.source}-${idx}`}>
+                                  <strong>{check.source.replace(/_/g, ' ')}</strong>:{' '}
+                                  {check.passed ? 'PASS' : 'WARN'} — {check.evidence}
+                                  {check.note ? ` (${check.note})` : ''}
+                                </li>
+                              ))}
+                            </ul>
+                            {oracleRecord.warnings.length > 0 && (
+                              <p
+                                className="feature-card-body"
+                                style={{ color: 'var(--status-error)', marginTop: '0.35rem' }}
+                              >
+                                Warnings: {oracleRecord.warnings.join(' · ')}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                        <pre
+                          style={{
+                            overflowX: 'auto',
+                            padding: '0.75rem',
+                            borderRadius: '8px',
+                            background: 'var(--bg-tertiary)',
+                            fontFamily: 'var(--font-mono)',
+                            fontSize: '0.75rem',
+                          }}
                         >
-                          Reject
-                        </button>
+                          <code>{tc.code}</code>
+                        </pre>
+                        <div className="hero-actions">
+                          <button
+                            type="button"
+                            className="refresh-button"
+                            disabled={busyTestId === tc.id}
+                            onClick={() => void handleReview(latest.id, 'approved', tc.id)}
+                          >
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            className="refresh-button"
+                            disabled={busyTestId === tc.id}
+                            onClick={() => void handleReview(latest.id, 'rejected', tc.id)}
+                          >
+                            Reject
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  </li>
-                ))}
+                    </li>
+                  );
+                })}
               </ul>
             </article>
           )}

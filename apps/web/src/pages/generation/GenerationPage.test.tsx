@@ -44,6 +44,37 @@ describe('GenerationPage', () => {
       status: 'validated',
       validationStatus: 'valid',
       validationIssues: [],
+      assertionBasisRecords: [
+        {
+          testId: 'tc-1',
+          category: 'api',
+          targetSymbol: 'GET /users',
+          assertionBasis: 'NestJS endpoint GET /users defined at src/users.ts:4',
+          oracleSources: ['requirement', 'existing_behavior', 'independent_oracle'],
+          checks: [
+            {
+              source: 'existing_behavior',
+              passed: true,
+              evidence: 'NestJS endpoint GET /users at src/users.ts:4',
+            },
+            {
+              source: 'requirement',
+              passed: true,
+              evidence: 'FR-019: GET /users returns user list',
+            },
+            {
+              source: 'independent_oracle',
+              passed: true,
+              evidence: 'Non-tautological vitest assertion references GET /users.',
+            },
+          ],
+          confidence: 'high',
+          isIndependent: true,
+          isTautological: false,
+          valid: true,
+          warnings: [],
+        },
+      ],
       conventionsUsed: {
         primaryLanguage: 'TypeScript',
         framework: 'vitest',
@@ -132,6 +163,8 @@ describe('GenerationPage', () => {
       expect(screen.getByTestId('generation-review-card')).toBeInTheDocument();
       expect(screen.getByTestId('generation-validation-status')).toHaveTextContent('valid');
       expect(screen.getByTestId('assertion-basis-api')).toHaveTextContent('GET /users');
+      expect(screen.getByTestId('assertion-oracle-panel-tc-1')).toHaveTextContent('independent');
+      expect(screen.getByTestId('oracle-confidence-tc-1')).toHaveTextContent('oracle: high');
     });
 
     fireEvent.click(screen.getByTestId('generation-approve-all'));

@@ -142,7 +142,7 @@ export class GenerationService {
       });
     }
 
-    const { analysisId, categories, framework, targetFiles } = parsed.data;
+    const { analysisId, categories, framework, targetFiles, requirements } = parsed.data;
     let analysisRow: AnalysisContextRow | null = null;
 
     if (analysisId) {
@@ -183,6 +183,7 @@ export class GenerationService {
 
     const pipelineResult = await runValidationAndImprovementPipeline(generated.generatedTests);
     const assertionBasisRecords = validateBatchAssertions(pipelineResult.tests, {
+      ...(requirements && requirements.length > 0 ? { requirements } : {}),
       functions: Array.isArray(analysisRow?.functions) ? analysisRow.functions : [],
       classes: Array.isArray(analysisRow?.classes) ? analysisRow.classes : [],
       endpoints: Array.isArray(analysisRow?.endpoints) ? analysisRow.endpoints : [],

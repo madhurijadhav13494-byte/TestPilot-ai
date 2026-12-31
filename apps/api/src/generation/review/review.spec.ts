@@ -167,6 +167,11 @@ describe('Generation review & approved-only save (T052)', () => {
       reason: 'Weak expectation',
     });
     expect(queue.counts).toMatchObject({ total: 2, pending: 0, approved: 1, rejected: 1 });
+    expect(queue.assertionBasisRecords).toHaveLength(1);
+    expect(queue.assertionBasisRecords[0]).toMatchObject({
+      testId: 't-1',
+      oracleSources: ['existing_behavior', 'independent_oracle'],
+    });
     expect(queue.tests.find((t) => t.id === 't-1')?.reviewComment).toBe(
       'Looks solid and deterministic',
     );

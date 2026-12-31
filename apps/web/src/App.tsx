@@ -6,6 +6,7 @@ import { ExecutionsPage } from './pages/executions';
 import { GenerationPage } from './pages/generation';
 import { IssuesPage } from './pages/issues';
 import { OrganizationsPage, OrgMembersPage } from './pages/orgs';
+import { RegressionPage } from './pages/regression';
 import { RepositoriesPage, RepositoryEventsPage } from './pages/repos';
 import { applyThemeTokens, type ThemeMode } from './theme/tokens';
 
@@ -1313,6 +1314,20 @@ export function App() {
             />
           ) : route === '/bug-detection' || route === '/issues' ? (
             <IssuesPage
+              currentUser={currentUser}
+              sessionLoading={sessionLoading}
+              onNavigateLogin={() => {
+                setAuthNotice(null);
+                navigate('/login');
+              }}
+              onNavigateRegister={() => {
+                setAuthNotice(null);
+                navigate('/register');
+              }}
+              onNavigateHome={() => navigate('/')}
+            />
+          ) : route === '/regression' ? (
+            <RegressionPage
               currentUser={currentUser}
               sessionLoading={sessionLoading}
               onNavigateLogin={() => {
