@@ -11,6 +11,8 @@ export default defineConfig({
     globals: true,
     environment: 'node',
     root: './',
-    include: ['src/**/*.spec.ts'],
+    include: ['src/**/*.{spec,test}.ts'],
+    restoreMocks: true,
+    clearMocks: true,
   },
 });

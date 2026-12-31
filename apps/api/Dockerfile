@@ -4,6 +4,7 @@ WORKDIR /app
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY apps/api/package.json apps/api/package.json
 COPY apps/web/package.json apps/web/package.json
+COPY apps/e2e/package.json apps/e2e/package.json
 COPY workers/worker-base/package.json workers/worker-base/package.json
 
 RUN --mount=type=cache,target=/root/.npm npm install --workspace=@teatpilot/api --include-workspace-root
@@ -18,6 +19,7 @@ ENV NODE_ENV=production
 COPY package.json package-lock.json ./
 COPY apps/api/package.json apps/api/package.json
 COPY apps/web/package.json apps/web/package.json
+COPY apps/e2e/package.json apps/e2e/package.json
 COPY workers/worker-base/package.json workers/worker-base/package.json
 
 RUN --mount=type=cache,target=/root/.npm npm install --omit=dev --workspace=@teatpilot/api --include-workspace-root

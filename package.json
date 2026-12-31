@@ -5,6 +5,7 @@
   "workspaces": [
     "apps/web",
     "apps/api",
+    "apps/e2e",
     "workers/worker-base"
   ],
   "engines": {
@@ -19,6 +20,7 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "npm run test --workspaces --if-present",
+    "test:e2e": "npm run test:e2e --workspace=@teatpilot/e2e",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },
   "devDependencies": {

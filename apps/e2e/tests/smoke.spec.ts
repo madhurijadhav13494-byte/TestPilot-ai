@@ -1,0 +1,39 @@
+import { expect, test } from '@playwright/test';
+
+const apiBaseUrl = process.env.PLAYWRIGHT_API_URL?.replace(/\/$/, '');
+
+test.describe('TeatPilot AI platform smoke', () => {
+  test('renders the application shell on /', async ({ page }) => {
+    await page.goto('/');
+
+    await expect(page).toHaveTitle('TeatPilot AI');
+
+    const shell = page.getByTestId('app-shell');
+    await expect(shell).toBeVisible();
+    await expect(shell.getByRole('heading', { name: 'TeatPilot AI' })).toBeVisible();
+    await expect(
+      shell.getByText('Autonomous AI-powered software testing and quality engineering platform.'),
+    ).toBeVisible();
+  });
+
+  test('exposes healthy web and API endpoints', async ({ request }) => {
+    const webHealthResponse = await request.get('/health');
+    expect(webHealthResponse.ok()).toBe(true);
+    const webHealth = await webHealthResponse.json();
+    expect(webHealth).toMatchObject({
+      status: 'ok',
+      service: 'web',
+    });
+
+    const apiHealthUrl = apiBaseUrl ? `${apiBaseUrl}/api/v1/health` : '/api/v1/health';
+    const apiHealthResponse = await request.get(apiHealthUrl);
+    expect(apiHealthResponse.ok()).toBe(true);
+    const apiHealth = await apiHealthResponse.json();
+    expect(apiHealth).toMatchObject({
+      status: 'ok',
+      service: 'api',
+    });
+    expect(typeof apiHealth.env).toBe('string');
+    expect(typeof apiHealth.timestamp).toBe('string');
+  });
+});
