@@ -26,6 +26,9 @@ export interface GeneratedTestCase {
   validationStatus: TestValidationStatus;
   validationIssues: string[];
   reviewStatus: TestReviewStatus;
+  reviewComment?: string | null;
+  reviewedBy?: string | null;
+  reviewedAt?: string | null;
   code: string;
 }
 

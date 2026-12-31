@@ -938,6 +938,53 @@ if [[ "${foreign_artifacts_code}" != "404" ]]; then
   exit 1
 fi
 
+# TEA-15: Failure analysis API (T064-T069) + issues list/detail/filters + cross-org isolation
+fa_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"replaceExisting":true,"sourceFiles":[{"path":"src/smoke.ts","content":"const v = user!.name;"}],"dependencies":[{"name":"lodash","version":"4.17.15","filePath":"package.json"}]}' \
+  "${WEB_URL%/}/api/v1/executions/${exec_id}/failure-analysis")"
+fa_code="$(echo "${fa_resp}" | tail -n 1)"
+fa_body="$(echo "${fa_resp}" | sed '$d')"
+if [[ "${fa_code}" != "201" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 201 from failure-analysis, got ${fa_code}: ${fa_body}" >&2
+  exit 1
+fi
+echo "${fa_body}" | grep -q '"kind":"confirmed_failure"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: failure-analysis missing confirmed_failure issue: ${fa_body}" >&2
+  exit 1
+}
+echo "${fa_body}" | grep -q '"kind":"ai_potential"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: failure-analysis missing ai_potential issue: ${fa_body}" >&2
+  exit 1
+}
+issue_id="$(echo "${fa_body}" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p' | head -n 1)"
+issues_filter_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/issues?executionId=${exec_id}&kind=confirmed_failure")"
+echo "${issues_filter_body}" | grep -q "${issue_id}" || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: filtered issues list missing ${issue_id}: ${issues_filter_body}" >&2
+  exit 1
+}
+foreign_fa_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{}' \
+  "${WEB_URL%/}/api/v1/executions/${exec_id}/failure-analysis")"
+if [[ "${foreign_fa_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider failure-analysis access, got ${foreign_fa_code}" >&2
+  exit 1
+fi
+foreign_issue_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/issues/${issue_id}")"
+if [[ "${foreign_issue_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider issue detail access, got ${foreign_issue_code}" >&2
+  exit 1
+fi
+
 foreign_gen_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
   "${WEB_URL%/}/api/v1/repositories/${repo_id}/test-generations")"
 if [[ "${foreign_gen_code}" != "404" ]]; then
@@ -1177,6 +1224,7 @@ for route in \
   /test-generation \
   /test-execution \
   /bug-detection \
+  /issues \
   /regression \
   /api-testing \
   /e2e-testing \

@@ -4,6 +4,7 @@ import { ApiTestsPage } from './pages/api-tests';
 import { AuthPage, getCurrentSession, logoutUser, type AuthUser } from './pages/auth';
 import { ExecutionsPage } from './pages/executions';
 import { GenerationPage } from './pages/generation';
+import { IssuesPage } from './pages/issues';
 import { OrganizationsPage, OrgMembersPage } from './pages/orgs';
 import { RepositoriesPage, RepositoryEventsPage } from './pages/repos';
 import { applyThemeTokens, type ThemeMode } from './theme/tokens';
@@ -32,6 +33,7 @@ export type RoutePath =
   | '/login'
   | '/register'
   | '/analysis/graph'
+  | '/issues'
   | ModuleRoutePath
   | `/organizations/${string}/members`
   | `/repositories/${string}/events`;
@@ -328,6 +330,7 @@ function normalizeRoute(pathname: string): RoutePath {
   if (clean === '/login') return '/login';
   if (clean === '/register') return '/register';
   if (clean === '/analysis/graph') return '/analysis/graph';
+  if (clean === '/issues') return '/issues';
   if (/^\/organizations\/[^/]+\/members$/.test(clean)) {
     return clean as `/organizations/${string}/members`;
   }
@@ -1296,6 +1299,20 @@ export function App() {
             />
           ) : route === '/api-testing' ? (
             <ApiTestsPage
+              currentUser={currentUser}
+              sessionLoading={sessionLoading}
+              onNavigateLogin={() => {
+                setAuthNotice(null);
+                navigate('/login');
+              }}
+              onNavigateRegister={() => {
+                setAuthNotice(null);
+                navigate('/register');
+              }}
+              onNavigateHome={() => navigate('/')}
+            />
+          ) : route === '/bug-detection' || route === '/issues' ? (
+            <IssuesPage
               currentUser={currentUser}
               sessionLoading={sessionLoading}
               onNavigateLogin={() => {

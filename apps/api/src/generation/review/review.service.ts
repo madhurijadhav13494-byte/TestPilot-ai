@@ -215,15 +215,21 @@ export class GenerationReviewService {
       }
     }
 
+    const note = parsed.data.comment ?? parsed.data.reason ?? null;
+    const reviewedAt = new Date().toISOString();
+
     const nextTests: GeneratedTestCase[] = tests.map((t) => {
       if (targetIds.size === 0 || targetIds.has(t.id)) {
         return {
           ...t,
           reviewStatus: decision,
-          ...(decision === 'rejected' && parsed.data.reason
+          reviewComment: note,
+          reviewedBy: actorUserId,
+          reviewedAt,
+          ...(decision === 'rejected' && note
             ? {
                 validationIssues: Array.from(
-                  new Set([...(t.validationIssues ?? []), `Rejected: ${parsed.data.reason}`]),
+                  new Set([...(t.validationIssues ?? []), `Rejected: ${note}`]),
                 ),
               }
             : {}),

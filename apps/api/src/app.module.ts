@@ -14,6 +14,7 @@ import { ExecutionModule } from './execution';
 import { WorkerOrchestratorModule } from './execution/orchestrator';
 import { GenerationModule } from './generation';
 import { GithubIntegrationModule } from './github';
+import { IssuesModule } from './issues';
 import { OrganizationsModule } from './organizations';
 import { RepairApprovalModule } from './repair';
 
@@ -31,6 +32,7 @@ import { RepairApprovalModule } from './repair';
     ExecutionModule,
     AnalysisModule,
     GenerationModule,
+    IssuesModule,
     ApiTestsModule,
     RepairApprovalModule,
     HealthModule,

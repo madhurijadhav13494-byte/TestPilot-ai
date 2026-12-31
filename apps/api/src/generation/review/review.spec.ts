@@ -157,13 +157,20 @@ describe('Generation review & approved-only save (T052)', () => {
       review.setDecision(USER_VIEWER_A, REPO_A, GEN_A, 'approved', { testId: 't-1' }),
     ).rejects.toBeInstanceOf(ForbiddenException);
 
-    // Approve t-1, reject t-2
-    await review.setDecision(USER_ADMIN_A, REPO_A, GEN_A, 'approved', { testId: 't-1' });
+    // Approve t-1, reject t-2 with comments
+    await review.setDecision(USER_ADMIN_A, REPO_A, GEN_A, 'approved', {
+      testId: 't-1',
+      comment: 'Looks solid and deterministic',
+    });
     const queue = await review.setDecision(USER_ADMIN_A, REPO_A, GEN_A, 'rejected', {
       testId: 't-2',
       reason: 'Weak expectation',
     });
     expect(queue.counts).toMatchObject({ total: 2, pending: 0, approved: 1, rejected: 1 });
+    expect(queue.tests.find((t) => t.id === 't-1')?.reviewComment).toBe(
+      'Looks solid and deterministic',
+    );
+    expect(queue.tests.find((t) => t.id === 't-2')?.reviewComment).toBe('Weak expectation');
 
     // Explicitly trying to save rejected t-2 must fail with 400
     await expect(
