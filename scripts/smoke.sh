@@ -31,6 +31,37 @@ echo "${api_body}" | grep -q '"database":{"status":"ok"' || {
   echo "FAIL: API health database check not ok: ${api_body}" >&2
   exit 1
 }
+echo "${api_body}" | grep -q '"rbac":{"status":"ok"' || {
+  echo "FAIL: API health rbac status not ok: ${api_body}" >&2
+  exit 1
+}
+
+echo "Checking RBAC policy endpoint at ${API_URL}/api/v1/rbac/roles..."
+rbac_roles_body="$(curl -fsS --max-time 10 "${API_URL%/}/api/v1/rbac/roles")"
+for role in admin developer qa_engineer viewer; do
+  echo "${rbac_roles_body}" | grep -q "\"${role}\"" || {
+    echo "FAIL: RBAC roles response missing role '${role}': ${rbac_roles_body}" >&2
+    exit 1
+  }
+done
+echo "${rbac_roles_body}" | grep -q '"tenantIsolationEnforced":true' || {
+  echo "FAIL: RBAC roles response missing tenantIsolationEnforced:true: ${rbac_roles_body}" >&2
+  exit 1
+}
+
+rbac_unauth_memberships="$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' \
+  "${API_URL%/}/api/v1/rbac/memberships")"
+if [[ "${rbac_unauth_memberships}" != "401" ]]; then
+  echo "FAIL: expected 401 from unauthenticated /api/v1/rbac/memberships, got ${rbac_unauth_memberships}" >&2
+  exit 1
+fi
+
+rbac_unauth_context="$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' \
+  "${API_URL%/}/api/v1/rbac/context")"
+if [[ "${rbac_unauth_context}" != "401" ]]; then
+  echo "FAIL: expected 401 from unauthenticated /api/v1/rbac/context, got ${rbac_unauth_context}" >&2
+  exit 1
+fi
 
 echo "Checking API database health at ${API_URL}/api/v1/health/database..."
 db_body="$(curl -fsS --max-time 10 "${API_URL%/}/api/v1/health/database")"
@@ -131,6 +162,43 @@ echo "${session_body}" | grep -q "\"email\":\"${smoke_email}\"" || {
   echo "FAIL: session response missing email: ${session_body}" >&2
   exit 1
 }
+
+echo "Checking authenticated RBAC endpoints and tenant isolation through web proxy..."
+rbac_memberships_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  "${WEB_URL%/}/api/v1/rbac/memberships")"
+rbac_memberships_code="$(echo "${rbac_memberships_resp}" | tail -n 1)"
+rbac_memberships_body="$(echo "${rbac_memberships_resp}" | sed '$d')"
+if [[ "${rbac_memberships_code}" != "200" ]]; then
+  echo "FAIL: expected 200 from /api/v1/rbac/memberships, got ${rbac_memberships_code}: ${rbac_memberships_body}" >&2
+  exit 1
+fi
+echo "${rbac_memberships_body}" | grep -q '"memberships":\[' || {
+  echo "FAIL: memberships response malformed: ${rbac_memberships_body}" >&2
+  exit 1
+}
+
+rbac_missing_org_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/rbac/context")"
+if [[ "${rbac_missing_org_code}" != "400" ]]; then
+  echo "FAIL: expected 400 from /api/v1/rbac/context without X-Organization-Id, got ${rbac_missing_org_code}" >&2
+  exit 1
+fi
+
+rbac_invalid_org_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' \
+  -H 'X-Organization-Id: not-a-uuid' \
+  "${WEB_URL%/}/api/v1/rbac/context")"
+if [[ "${rbac_invalid_org_code}" != "400" ]]; then
+  echo "FAIL: expected 400 from /api/v1/rbac/context with malformed org ID, got ${rbac_invalid_org_code}" >&2
+  exit 1
+fi
+
+rbac_cross_tenant_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' \
+  -H 'X-Organization-Id: 00000000-0000-4000-8000-000000000000' \
+  "${WEB_URL%/}/api/v1/rbac/context")"
+if [[ "${rbac_cross_tenant_code}" != "403" ]]; then
+  echo "FAIL: expected 403 from /api/v1/rbac/context for non-member organization, got ${rbac_cross_tenant_code}" >&2
+  exit 1
+fi
 
 logout_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' \
   -X POST "${WEB_URL%/}/api/v1/auth/logout")"

@@ -24,6 +24,10 @@ test.describe('TesyPilot AI platform smoke', () => {
     await expect(page.getByTestId('database-status')).toHaveText('Connected');
     await expect(page.getByTestId('migrations-table')).toHaveText('schema_migrations');
     await expect(page.getByTestId('migrations-status')).toHaveText('Up to date');
+    await expect(page.getByTestId('rbac-status')).toHaveText('Enforced');
+    await expect(page.getByTestId('rbac-roles')).toHaveText('Admin, Developer, QA Engineer, Viewer');
+    await expect(page.getByTestId('rbac-org-header')).toHaveText('x-organization-id');
+    await expect(page.getByTestId('rbac-isolation')).toHaveText('Enabled');
   });
 
   test('navigates between module empty pages through the sidebar layout shell', async ({
@@ -98,6 +102,20 @@ test.describe('TesyPilot AI platform smoke', () => {
     await page.reload();
     await expect(page.getByTestId('header-user-email')).toHaveText(uniqueEmail);
 
+    // Verify authenticated RBAC endpoints and tenant isolation with session cookie
+    const membershipsResp = await page.request.get('/api/v1/rbac/memberships');
+    expect(membershipsResp.status()).toBe(200);
+    const membershipsData = await membershipsResp.json();
+    expect(Array.isArray(membershipsData.memberships)).toBe(true);
+
+    const missingOrgResp = await page.request.get('/api/v1/rbac/context');
+    expect(missingOrgResp.status()).toBe(400);
+
+    const crossTenantResp = await page.request.get('/api/v1/rbac/context', {
+      headers: { 'X-Organization-Id': '00000000-0000-4000-8000-000000000000' },
+    });
+    expect(crossTenantResp.status()).toBe(403);
+
     // Log out
     await page.getByTestId('logout-button').click();
     await expect(page.getByTestId('login-page')).toBeVisible();
@@ -160,9 +178,32 @@ test.describe('TesyPilot AI platform smoke', () => {
           pendingCount: 0,
         },
       },
+      rbac: {
+        status: 'ok',
+        roles: ['admin', 'developer', 'qa_engineer', 'viewer'],
+        organizationHeader: 'x-organization-id',
+        tenantIsolationEnforced: true,
+      },
     });
     expect(typeof apiHealth.env).toBe('string');
     expect(typeof apiHealth.timestamp).toBe('string');
+
+    const rbacRolesUrl = apiBaseUrl
+      ? `${apiBaseUrl}/api/v1/rbac/roles`
+      : '/api/v1/rbac/roles';
+    const rbacRolesResponse = await request.get(rbacRolesUrl);
+    expect(rbacRolesResponse.ok()).toBe(true);
+    expect(await rbacRolesResponse.json()).toMatchObject({
+      status: 'ok',
+      roles: ['admin', 'developer', 'qa_engineer', 'viewer'],
+      tenantIsolationEnforced: true,
+    });
+
+    const rbacMembershipsUrl = apiBaseUrl
+      ? `${apiBaseUrl}/api/v1/rbac/memberships`
+      : '/api/v1/rbac/memberships';
+    const rbacMembershipsResponse = await request.get(rbacMembershipsUrl);
+    expect(rbacMembershipsResponse.status()).toBe(401);
 
     const dbHealthUrl = apiBaseUrl
       ? `${apiBaseUrl}/api/v1/health/database`

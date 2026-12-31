@@ -221,12 +221,21 @@ interface DatabaseHealthPayload {
   error?: string;
 }
 
+interface RbacStatusPayload {
+  status: 'ok';
+  roles: string[];
+  roleLabels: Record<string, string>;
+  organizationHeader: string;
+  tenantIsolationEnforced: boolean;
+}
+
 interface ApiHealthPayload {
   status?: 'ok' | 'error';
   service?: string;
   env?: string;
   timestamp?: string;
   database?: DatabaseHealthPayload;
+  rbac?: RbacStatusPayload;
 }
 
 const THEME_STORAGE_KEY = 'tesypilot-theme';
@@ -1255,6 +1264,56 @@ export function App() {
                         <dt>Latest Migration</dt>
                         <dd data-testid="migrations-latest">
                           {db?.migrations ? (db.migrations.latest ?? 'None applied yet') : '—'}
+                        </dd>
+                      </div>
+                    </dl>
+                  </article>
+
+                  <article className="status-card" data-testid="rbac-status-card">
+                    <div className="status-card-header">
+                      <h3 className="feature-card-title">Access Control (RBAC)</h3>
+                      <span
+                        className={pillClass(
+                          apiStatus === 'loading'
+                            ? 'loading'
+                            : health?.rbac?.status === 'ok'
+                              ? 'ok'
+                              : 'error',
+                        )}
+                        data-testid="rbac-status"
+                      >
+                        {apiStatus === 'loading'
+                          ? 'Checking...'
+                          : health?.rbac?.status === 'ok'
+                            ? 'Enforced'
+                            : 'Unavailable'}
+                      </span>
+                    </div>
+                    <dl className="status-meta">
+                      <div className="status-meta-row">
+                        <dt>Roles</dt>
+                        <dd data-testid="rbac-roles">
+                          {health?.rbac?.roles
+                            ? health.rbac.roles
+                                .map((role) => health.rbac?.roleLabels[role] ?? role)
+                                .join(', ')
+                            : '—'}
+                        </dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Org Scope Header</dt>
+                        <dd data-testid="rbac-org-header">
+                          {health?.rbac?.organizationHeader ?? '—'}
+                        </dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Tenant Isolation</dt>
+                        <dd data-testid="rbac-isolation">
+                          {health?.rbac
+                            ? health.rbac.tenantIsolationEnforced
+                              ? 'Enabled'
+                              : 'Disabled'
+                            : '—'}
                         </dd>
                       </div>
                     </dl>

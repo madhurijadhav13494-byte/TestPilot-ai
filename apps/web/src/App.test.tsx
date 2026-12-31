@@ -47,6 +47,18 @@ const healthyPayload = {
       latest: '0001_initial_auth_and_orgs.sql',
     },
   },
+  rbac: {
+    status: 'ok',
+    roles: ['admin', 'developer', 'qa_engineer', 'viewer'],
+    roleLabels: {
+      admin: 'Admin',
+      developer: 'Developer',
+      qa_engineer: 'QA Engineer',
+      viewer: 'Viewer',
+    },
+    organizationHeader: 'x-organization-id',
+    tenantIsolationEnforced: true,
+  },
 };
 
 const sessionPayload = {
@@ -149,6 +161,12 @@ describe('App', () => {
       expect(screen.getByTestId('migrations-latest')).toHaveTextContent(
         '0001_initial_auth_and_orgs.sql',
       );
+      expect(screen.getByTestId('rbac-status')).toHaveTextContent('Enforced');
+      expect(screen.getByTestId('rbac-roles')).toHaveTextContent(
+        'Admin, Developer, QA Engineer, Viewer',
+      );
+      expect(screen.getByTestId('rbac-org-header')).toHaveTextContent('x-organization-id');
+      expect(screen.getByTestId('rbac-isolation')).toHaveTextContent('Enabled');
     });
   });
 

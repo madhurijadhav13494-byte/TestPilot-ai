@@ -4,6 +4,7 @@ import type { Response } from 'express';
 import { AppController } from './app.controller';
 import { EnvConfig } from './common/config';
 import { DatabaseHealthStatus, DatabaseService } from './common/database';
+import { ORGANIZATION_ID_HEADER, ORGANIZATION_ROLES, ROLE_LABELS, RbacService } from './common/rbac';
 
 function createMockResponse() {
   const res = {
@@ -34,12 +35,25 @@ describe('AppController', () => {
     },
   };
 
-  it('returns healthy status payload with environment and database migrations', async () => {
+  const rbacStatus = {
+    status: 'ok' as const,
+    roles: ORGANIZATION_ROLES,
+    roleLabels: ROLE_LABELS,
+    organizationHeader: ORGANIZATION_ID_HEADER,
+    tenantIsolationEnforced: true as const,
+  };
+
+  const createRbacService = () =>
+    ({
+      getStatus: vi.fn(() => rbacStatus),
+    }) as unknown as RbacService;
+
+  it('returns healthy status payload with environment, database migrations, and rbac status', async () => {
     const configService = new ConfigService<EnvConfig, true>({ NODE_ENV: 'test' } as EnvConfig);
     const databaseService = {
       checkHealth: vi.fn(async () => healthyDatabase),
     } as unknown as DatabaseService;
-    const controller = new AppController(configService, databaseService);
+    const controller = new AppController(configService, databaseService, createRbacService());
     const res = createMockResponse();
 
     const result = await controller.getHealth(res);
@@ -49,6 +63,7 @@ describe('AppController', () => {
     expect(result.env).toBe('test');
     expect(typeof result.timestamp).toBe('string');
     expect(result.database).toEqual(healthyDatabase);
+    expect(result.rbac).toEqual(rbacStatus);
   });
 
   it('returns 503 when PostgreSQL is unavailable', async () => {
@@ -61,13 +76,14 @@ describe('AppController', () => {
     const databaseService = {
       checkHealth: vi.fn(async () => failedDatabase),
     } as unknown as DatabaseService;
-    const controller = new AppController(configService, databaseService);
+    const controller = new AppController(configService, databaseService, createRbacService());
     const res = createMockResponse();
 
     const result = await controller.getHealth(res);
     expect(res.status).toHaveBeenCalledWith(HttpStatus.SERVICE_UNAVAILABLE);
     expect(result.status).toBe('error');
     expect(result.database).toEqual(failedDatabase);
+    expect(result.rbac).toEqual(rbacStatus);
   });
 
   it('returns dedicated database health status for /health/database', async () => {
@@ -75,7 +91,7 @@ describe('AppController', () => {
     const databaseService = {
       checkHealth: vi.fn(async () => healthyDatabase),
     } as unknown as DatabaseService;
-    const controller = new AppController(configService, databaseService);
+    const controller = new AppController(configService, databaseService, createRbacService());
     const res = createMockResponse();
 
     const result = await controller.getDatabaseHealth(res);
