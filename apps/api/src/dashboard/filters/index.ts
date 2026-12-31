@@ -12,6 +12,19 @@ export const dashboardFilterSchema = z.object({
 
 export type DashboardFilters = z.infer<typeof dashboardFilterSchema>;
 
+const DATE_ONLY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
+
+export function normalizeDateBound(value: string, isEndOfDay: boolean): string | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const candidate = DATE_ONLY_PATTERN.test(trimmed)
+    ? `${trimmed}${isEndOfDay ? 'T23:59:59.999Z' : 'T00:00:00.000Z'}`
+    : trimmed;
+  const parsed = new Date(candidate);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toISOString();
+}
+
 export function parseDashboardFilters(raw: Record<string, unknown>): DashboardFilters {
   const cleaned: Record<string, string | undefined> = {};
   for (const key of [
@@ -32,7 +45,35 @@ export function parseDashboardFilters(raw: Record<string, unknown>): DashboardFi
   if (!parsed.success) {
     throw new Error(parsed.error.issues[0]?.message ?? 'Invalid dashboard filter parameters');
   }
+  if (parsed.data.fromDate && !normalizeDateBound(parsed.data.fromDate, false)) {
+    throw new Error('Invalid fromDate filter value');
+  }
+  if (parsed.data.toDate && !normalizeDateBound(parsed.data.toDate, true)) {
+    throw new Error('Invalid toDate filter value');
+  }
   return parsed.data;
+}
+
+export function appendDateRangeConditions(
+  conditions: string[],
+  params: unknown[],
+  column: string,
+  filters: DashboardFilters,
+): void {
+  if (filters.fromDate) {
+    const iso = normalizeDateBound(filters.fromDate, false);
+    if (iso) {
+      params.push(iso);
+      conditions.push(`${column} >= $${params.length}::timestamptz`);
+    }
+  }
+  if (filters.toDate) {
+    const iso = normalizeDateBound(filters.toDate, true);
+    if (iso) {
+      params.push(iso);
+      conditions.push(`${column} <= $${params.length}::timestamptz`);
+    }
+  }
 }
 
 export function buildExecutionFilterClause(
@@ -58,20 +99,7 @@ export function buildExecutionFilterClause(
     params.push(filters.status);
     conditions.push(`status = $${params.length}`);
   }
-  if (filters.fromDate) {
-    const d = new Date(filters.fromDate);
-    if (!Number.isNaN(d.getTime())) {
-      params.push(d.toISOString());
-      conditions.push(`created_at >= $${params.length}::timestamptz`);
-    }
-  }
-  if (filters.toDate) {
-    const d = new Date(filters.toDate);
-    if (!Number.isNaN(d.getTime())) {
-      params.push(d.toISOString());
-      conditions.push(`created_at <= $${params.length}::timestamptz`);
-    }
-  }
+  appendDateRangeConditions(conditions, params, 'created_at', filters);
 
   return { whereSql: conditions.join(' AND '), params };
 }

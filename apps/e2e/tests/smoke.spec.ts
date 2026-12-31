@@ -306,14 +306,35 @@ test.describe('TesyPilot AI platform smoke', () => {
     await expect(page.getByTestId('security-report-card')).toBeVisible();
     await expect(page.getByTestId('security-findings-list')).toBeVisible();
 
-    // Navigate to Quality Dashboard from sidebar and verify all twelve sections render
+    // Navigate to Quality Dashboard from sidebar and verify all twelve sections and filters render
     await page.getByTestId('sidebar-link-dashboard').click();
     await expect(page).toHaveURL(/\/dashboard$/);
     await expect(page.getByTestId('module-page-dashboard')).toBeVisible();
     await expect(page.getByTestId('dashboard-filters-card')).toBeVisible();
+    await expect(page.getByTestId('dashboard-from-date-filter')).toBeVisible();
+    await expect(page.getByTestId('dashboard-to-date-filter')).toBeVisible();
     await expect(page.getByTestId('dashboard-sections-grid')).toBeVisible();
+    for (const sectionId of [
+      'dashboard-section-overview',
+      'dashboard-section-repositories',
+      'dashboard-section-executions',
+      'dashboard-section-generated-tests',
+      'dashboard-section-failed-tests',
+      'dashboard-section-bug-reports',
+      'dashboard-section-regression',
+      'dashboard-section-coverage',
+      'dashboard-section-performance',
+      'dashboard-section-security',
+      'dashboard-section-test-history',
+      'dashboard-section-team-activity',
+    ]) {
+      await expect(page.getByTestId(sectionId)).toBeVisible();
+    }
     await expect(page.getByTestId('dashboard-section-totals')).toBeVisible();
-    await expect(page.getByTestId('dashboard-section-security')).toBeVisible();
+    await expect(page.getByTestId('dashboard-section-overview')).toHaveAttribute(
+      'data-section-state',
+      'filled',
+    );
   });
 
   test('toggles light and dark theme and persists across reloads', async ({ page }) => {

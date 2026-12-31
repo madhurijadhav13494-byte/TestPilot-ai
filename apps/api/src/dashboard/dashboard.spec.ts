@@ -1,10 +1,14 @@
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import type { QueryResult, QueryResultRow } from 'pg';
 import { describe, expect, it } from 'vitest';
 import type { DatabaseService } from '../common/database';
 import { OrganizationsService } from '../organizations';
 import { DashboardService } from './dashboard.service';
-import { buildExecutionFilterClause, parseDashboardFilters } from './filters';
+import {
+  buildExecutionFilterClause,
+  normalizeDateBound,
+  parseDashboardFilters,
+} from './filters';
 
 const ORG_A = '11111111-1111-4111-8111-111111111111';
 const REPO_A = '44444444-4444-4444-8444-444444444401';
@@ -15,7 +19,7 @@ function makeResult<T extends QueryResultRow = QueryResultRow>(rows: T[]): Query
   return { rows, command: 'SELECT', rowCount: rows.length, oid: 0, fields: [] };
 }
 
-describe('Dashboard filters (T079)', () => {
+describe('Dashboard filters (T079 / Story 8.3)', () => {
   it('parses valid filter params and builds parameterized SQL clauses', () => {
     const filters = parseDashboardFilters({
       repositoryId: REPO_A,
@@ -33,15 +37,38 @@ describe('Dashboard filters (T079)', () => {
     expect(built.whereSql).toContain('commit_sha = $4');
     expect(built.whereSql).toContain('status = $5');
     expect(built.params.length).toBe(7);
+    expect(built.params[5]).toBe('2026-12-01T00:00:00.000Z');
+    expect(built.params[6]).toBe('2026-12-31T23:59:59.999Z');
+  });
+
+  it('normalizes date-only bounds and rejects invalid dates', () => {
+    expect(normalizeDateBound('2026-12-15', false)).toBe('2026-12-15T00:00:00.000Z');
+    expect(normalizeDateBound('2026-12-15', true)).toBe('2026-12-15T23:59:59.999Z');
+    expect(normalizeDateBound('not-a-date', false)).toBeNull();
+    expect(() => parseDashboardFilters({ fromDate: 'invalid-date' })).toThrow(
+      'Invalid fromDate filter value',
+    );
   });
 });
 
-describe('DashboardService (T077)', () => {
-  it('aggregates realistic stored data across executions, issues, coverage, PR checks, perf, and security', async () => {
+describe('DashboardService (T077 / Stories 8.1-8.3)', () => {
+  it('aggregates all twelve dashboard sections from realistic stored data and enforces tenant isolation', async () => {
+    const recordedQueries: Array<{ sql: string; params: unknown[] }> = [];
     const fakeDb = {
-      async query(sql: string) {
+      async query(sql: string, params: unknown[] = []) {
+        recordedQueries.push({ sql, params });
         if (sql.includes('FROM repositories')) {
-          return makeResult([{ id: REPO_A, full_name: 'alpha/api' }]);
+          return makeResult([
+            {
+              id: REPO_A,
+              full_name: 'alpha/api',
+              default_branch: 'main',
+              selected_branches: ['main', 'develop'],
+              sync_status: 'synced',
+              last_synced_at: '2026-12-31T09:50:00.000Z',
+              created_at: '2026-12-01T10:00:00.000Z',
+            },
+          ]);
         }
         if (sql.includes('FROM test_executions')) {
           return makeResult([
@@ -51,11 +78,12 @@ describe('DashboardService (T077)', () => {
               branch: 'main',
               commit_sha: 'abc1234',
               framework: 'vitest',
+              language: 'TypeScript',
               status: 'completed',
               summary: { durationMs: 1200 },
               test_results: [
-                { status: 'passed', durationMs: 400 },
-                { status: 'passed', durationMs: 800 },
+                { name: 'adds numbers', file: 'src/math.spec.ts', status: 'passed', durationMs: 400 },
+                { name: 'skips legacy', file: 'src/old.spec.ts', status: 'skipped', durationMs: 0 },
               ],
               started_at: '2026-12-30T10:00:00.000Z',
               finished_at: '2026-12-30T10:00:01.200Z',
@@ -67,24 +95,105 @@ describe('DashboardService (T077)', () => {
               branch: 'develop',
               commit_sha: 'def5678',
               framework: 'pytest',
+              language: 'Python',
               status: 'failed',
               summary: { durationMs: 2400 },
-              test_results: [{ status: 'failed', durationMs: 2400 }],
+              test_results: [
+                {
+                  name: 'test_login',
+                  file: 'tests/test_auth.py',
+                  status: 'failed',
+                  durationMs: 2400,
+                  errorMessage: 'assert 401 == 200',
+                },
+              ],
               started_at: '2026-12-31T10:00:00.000Z',
               finished_at: '2026-12-31T10:00:02.400Z',
               created_at: '2026-12-31T10:00:00.000Z',
             },
           ]);
         }
+        if (sql.includes('FROM test_generations')) {
+          return makeResult([
+            {
+              id: 'gen-1',
+              repository_id: REPO_A,
+              categories: ['unit', 'api'],
+              framework: 'vitest',
+              language: 'TypeScript',
+              status: 'approved',
+              validation_status: 'valid',
+              generated_tests: [
+                {
+                  id: 'tc-1',
+                  category: 'unit',
+                  title: 'validates token expiry',
+                  filePath: 'src/auth.spec.ts',
+                  framework: 'vitest',
+                  language: 'TypeScript',
+                  validationStatus: 'valid',
+                  reviewStatus: 'approved',
+                },
+              ],
+              created_at: '2026-12-31T09:00:00.000Z',
+            },
+          ]);
+        }
         if (sql.includes('FROM detected_issues')) {
           return makeResult([
-            { id: 'i1', category: 'runtime', kind: 'confirmed_failure', severity: 'high', status: 'open', created_at: new Date().toISOString() },
-            { id: 'i2', category: 'static', kind: 'ai_potential', severity: 'medium', status: 'resolved', created_at: new Date().toISOString() },
+            {
+              id: 'i1',
+              repository_id: REPO_A,
+              execution_id: 'exec-2',
+              title: 'Auth login failure',
+              category: 'runtime',
+              kind: 'confirmed_failure',
+              severity: 'high',
+              status: 'open',
+              file_path: 'src/auth.ts',
+              created_at: new Date().toISOString(),
+            },
+            {
+              id: 'i2',
+              repository_id: REPO_A,
+              execution_id: 'exec-1',
+              title: 'Unused guard import',
+              category: 'static',
+              kind: 'ai_potential',
+              severity: 'medium',
+              status: 'resolved',
+              file_path: 'src/guard.ts',
+              created_at: new Date().toISOString(),
+            },
+          ]);
+        }
+        if (sql.includes('FROM regression_selections')) {
+          return makeResult([
+            {
+              id: 'reg-1',
+              repository_id: REPO_A,
+              mode: 'smart',
+              base_ref: 'main',
+              head_ref: 'develop',
+              selected_tests: [{ id: 't1' }, { id: 't2' }],
+              full_suite_tests: [{ id: 't1' }, { id: 't2' }, { id: 't3' }, { id: 't4' }],
+              rationale: 'Selected impacted auth tests',
+              created_at: '2026-12-31T09:30:00.000Z',
+            },
           ]);
         }
         if (sql.includes('FROM coverage_reports')) {
           return makeResult([
-            { metrics: { linePercent: 86.5, branchPercent: 78.0, functionPercent: 90.0 }, created_at: '2026-12-31T10:00:00.000Z' },
+            {
+              id: 'cov-1',
+              repository_id: REPO_A,
+              execution_id: 'exec-2',
+              adapter: 'coverage-py',
+              branch: 'develop',
+              commit_sha: 'def5678',
+              metrics: { linePercent: 86.5, branchPercent: 78.0, functionPercent: 90.0 },
+              created_at: '2026-12-31T10:00:00.000Z',
+            },
           ]);
         }
         if (sql.includes('FROM pr_check_runs')) {
@@ -107,12 +216,78 @@ describe('DashboardService (T077)', () => {
         }
         if (sql.includes('FROM performance_test_runs')) {
           return makeResult([
-            { metrics: { responseTime: { p95Ms: 145 }, load: { throughputRps: 42 } }, comparison: { hasRegression: true } },
+            {
+              id: 'perf-1',
+              repository_id: REPO_A,
+              tool: 'k6',
+              scenario_name: 'checkout-load',
+              branch: 'develop',
+              commit_sha: 'def5678',
+              status: 'completed',
+              metrics: {
+                responseTime: { p95Ms: 145 },
+                load: { throughputRps: 42, errorRatePercent: 0.5 },
+              },
+              comparison: { hasRegression: true },
+              created_at: '2026-12-31T10:10:00.000Z',
+            },
           ]);
         }
         if (sql.includes('FROM security_scans')) {
           return makeResult([
-            { status: 'completed', summary: { totalFindings: 3, riskScore: 45, bySeverity: { critical: 1 } } },
+            {
+              id: 'scan-1',
+              status: 'completed',
+              summary: { totalFindings: 3, riskScore: 45, bySeverity: { critical: 1 } },
+            },
+          ]);
+        }
+        if (sql.includes('FROM security_findings')) {
+          return makeResult([
+            {
+              id: 'sf-1',
+              scan_id: 'scan-1',
+              repository_id: REPO_A,
+              scanner: 'osv-scanner',
+              category: 'dependency_vulnerability',
+              severity: 'critical',
+              title: 'Prototype pollution in lodash',
+              file_path: 'package.json',
+              cve_id: 'CVE-2021-23337',
+              created_at: '2026-12-31T10:15:00.000Z',
+            },
+          ]);
+        }
+        if (sql.includes('FROM execution_history')) {
+          return makeResult([
+            {
+              id: 'hist-1',
+              execution_id: 'exec-2',
+              repository_id: REPO_A,
+              event_type: 'failed',
+              status: 'failed',
+              actor_type: 'worker',
+              actor_id: 'worker-1',
+              message: 'Execution finished with 1 failed test',
+              created_at: '2026-12-31T10:00:02.000Z',
+            },
+          ]);
+        }
+        if (sql.includes('FROM repository_events')) {
+          return makeResult([
+            {
+              id: 'ev-1',
+              repository_id: REPO_A,
+              event_type: 'push',
+              action: null,
+              branch: 'develop',
+              commit_sha: 'def5678',
+              author_name: 'Alice',
+              pr_number: null,
+              commit_message: 'fix login check',
+              pr_title: null,
+              received_at: '2026-12-31T09:55:00.000Z',
+            },
           ]);
         }
         return makeResult([]);
@@ -127,22 +302,85 @@ describe('DashboardService (T077)', () => {
     } as unknown as OrganizationsService;
 
     const service = new DashboardService(fakeDb, fakeOrgs);
-    const data = await service.getOrganizationDashboard(USER_A, ORG_A, { branch: 'develop' });
+    const data = await service.getOrganizationDashboard(USER_A, ORG_A, {
+      repositoryId: REPO_A,
+      branch: 'develop',
+      fromDate: '2026-12-01',
+      toDate: '2026-12-31',
+    });
 
     expect(data.hasData).toBe(true);
+    expect(data.repositoryItems.length).toBe(1);
     expect(data.totals.executionsCount).toBe(2);
-    expect(data.totals.testsPassed).toBe(2);
+    expect(data.totals.testsPassed).toBe(1);
     expect(data.totals.testsFailed).toBe(1);
+    expect(data.totals.testsSkipped).toBe(1);
+    expect(data.generatedTests.totalCount).toBe(1);
+    expect(data.generatedTests.approvedCount).toBe(1);
+    expect(data.failedTests.length).toBe(1);
+    expect(data.failedTests[0].testName).toBe('test_login');
     expect(data.coverage.latestLinePercent).toBe(86.5);
+    expect(data.coverage.recentReports.length).toBe(1);
     expect(data.issues.openCount).toBe(1);
     expect(data.issues.resolvedCount).toBe(1);
+    expect(data.issues.recentIssues.length).toBe(2);
+    expect(data.regression.runsCount).toBe(1);
+    expect(data.regression.smartRunsCount).toBe(1);
     expect(data.performance.regressionsDetected).toBe(1);
+    expect(data.performance.recentRuns.length).toBe(1);
     expect(data.security.criticalFindingsCount).toBe(1);
+    expect(data.security.recentFindings.length).toBe(1);
+    expect(data.testHistory.length).toBe(1);
+    expect(data.teamActivity.length).toBe(1);
     expect(data.latestPrStatus?.prNumber).toBe(42);
     expect(data.trends.length).toBe(2);
+
+    // Every section metadata entry reports filled state
+    expect(Object.keys(data.sections)).toHaveLength(12);
+    for (const meta of Object.values(data.sections)) {
+      expect(meta.hasData).toBe(true);
+    }
+
+    // Filters propagate into parameterized SQL queries
+    const execQuery = recordedQueries.find((q) => q.sql.includes('FROM test_executions'));
+    expect(execQuery?.params).toContain('develop');
+    expect(execQuery?.params).toContain('2026-12-31T23:59:59.999Z');
 
     await expect(service.getOrganizationDashboard(USER_B, ORG_A, {})).rejects.toThrow(
       NotFoundException,
     );
+    await expect(
+      service.getOrganizationDashboard(USER_A, ORG_A, { fromDate: 'bad-date' }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('returns empty states for all twelve sections when no records match', async () => {
+    const fakeDb = {
+      async query() {
+        return makeResult([]);
+      },
+    } as unknown as DatabaseService;
+
+    const fakeOrgs = {
+      async requireMembershipOrNotFound() {
+        return { role: 'admin', organizationId: ORG_A };
+      },
+    } as unknown as OrganizationsService;
+
+    const service = new DashboardService(fakeDb, fakeOrgs);
+    const data = await service.getOrganizationDashboard(USER_A, ORG_A, {
+      fromDate: '2099-01-01',
+      toDate: '2099-12-31',
+    });
+
+    expect(data.hasData).toBe(false);
+    expect(data.totals.executionsCount).toBe(0);
+    expect(data.failedTests).toEqual([]);
+    expect(data.testHistory).toEqual([]);
+    expect(data.teamActivity).toEqual([]);
+    for (const meta of Object.values(data.sections)) {
+      expect(meta.hasData).toBe(false);
+      expect(meta.count).toBe(0);
+    }
   });
 });

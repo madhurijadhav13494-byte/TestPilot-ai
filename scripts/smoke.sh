@@ -1278,7 +1278,7 @@ if [[ "${foreign_sec_code}" != "404" ]]; then
   exit 1
 fi
 
-# TEA-19: Dashboard aggregate API (T077, T079) with filters + cross-org isolation
+# TEA-19 / TEA-20: Dashboard aggregate API (Stories 8.1-8.3) with all 12 sections, filters & cross-org isolation
 dash_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
   "${WEB_URL%/}/api/v1/orgs/${org_id}/dashboard?repositoryId=${repo_id}")"
 echo "${dash_body}" | grep -q '"hasData":true' || {
@@ -1286,9 +1286,26 @@ echo "${dash_body}" | grep -q '"hasData":true' || {
   echo "FAIL: dashboard aggregate missing hasData:true: ${dash_body}" >&2
   exit 1
 }
-echo "${dash_body}" | grep -q '"latestPrStatus":' || {
+for field in \
+  '"repositoryItems":' \
+  '"generatedTests":' \
+  '"failedTests":' \
+  '"regression":' \
+  '"testHistory":' \
+  '"teamActivity":' \
+  '"sections":' \
+  '"latestPrStatus":'; do
+  echo "${dash_body}" | grep -q "${field}" || {
+    rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+    echo "FAIL: dashboard aggregate missing ${field}: ${dash_body}" >&2
+    exit 1
+  }
+done
+dash_empty_date_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/dashboard?repositoryId=${repo_id}&fromDate=2099-01-01&toDate=2099-12-31")"
+echo "${dash_empty_date_body}" | grep -q '"executionsCount":0' || {
   rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
-  echo "FAIL: dashboard aggregate missing latestPrStatus: ${dash_body}" >&2
+  echo "FAIL: dashboard future date filter should return 0 executions: ${dash_empty_date_body}" >&2
   exit 1
 }
 foreign_dash_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \

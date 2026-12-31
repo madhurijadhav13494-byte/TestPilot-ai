@@ -8,10 +8,156 @@ export interface DashboardFilters {
   toDate?: string;
 }
 
+export interface DashboardRepositoryItem {
+  id: string;
+  fullName: string;
+  defaultBranch: string;
+  selectedBranches: string[];
+  syncStatus: string;
+  lastSyncedAt: string | null;
+  executionsCount: number;
+  openIssuesCount: number;
+}
+
+export interface DashboardGeneratedTestItem {
+  id: string;
+  generationId: string;
+  repositoryId: string;
+  category: string;
+  title: string;
+  filePath: string;
+  framework: string;
+  language: string;
+  status: string;
+  validationStatus: string;
+  createdAt: string;
+}
+
+export interface DashboardFailedTestItem {
+  id: string;
+  executionId: string;
+  repositoryId: string;
+  branch: string;
+  commitSha: string | null;
+  testName: string;
+  file: string;
+  errorMessage: string;
+  durationMs: number;
+  createdAt: string;
+}
+
+export interface DashboardIssueItem {
+  id: string;
+  repositoryId: string;
+  executionId: string | null;
+  title: string;
+  category: string;
+  kind: string;
+  severity: string;
+  status: string;
+  filePath: string;
+  createdAt: string;
+}
+
+export interface DashboardRegressionItem {
+  id: string;
+  repositoryId: string;
+  mode: string;
+  baseRef: string;
+  headRef: string;
+  selectedCount: number;
+  fullSuiteCount: number;
+  rationale: string;
+  createdAt: string;
+}
+
+export interface DashboardCoverageReportItem {
+  id: string;
+  repositoryId: string;
+  executionId: string;
+  adapter: string;
+  branch: string;
+  commitSha: string | null;
+  linePercent: number | null;
+  branchPercent: number | null;
+  functionPercent: number | null;
+  createdAt: string;
+}
+
+export interface DashboardPerformanceRunItem {
+  id: string;
+  repositoryId: string;
+  tool: string;
+  scenarioName: string;
+  branch: string;
+  commitSha: string | null;
+  status: string;
+  p95LatencyMs: number | null;
+  throughputRps: number | null;
+  errorRatePercent: number | null;
+  hasRegression: boolean;
+  createdAt: string;
+}
+
+export interface DashboardSecurityFindingItem {
+  id: string;
+  scanId: string;
+  repositoryId: string;
+  scanner: string;
+  category: string;
+  severity: string;
+  title: string;
+  filePath: string;
+  cveId: string | null;
+  createdAt: string;
+}
+
+export interface DashboardTestHistoryItem {
+  id: string;
+  executionId: string;
+  repositoryId: string;
+  eventType: string;
+  status: string;
+  actorType: string;
+  actorId: string | null;
+  message: string;
+  createdAt: string;
+}
+
+export interface DashboardTeamActivityItem {
+  id: string;
+  type: 'member_joined' | 'invitation' | 'repository_event';
+  title: string;
+  actor: string;
+  detail: string;
+  repositoryId?: string | null;
+  timestamp: string;
+}
+
+export type DashboardSectionKey =
+  | 'overview'
+  | 'repositories'
+  | 'executions'
+  | 'generatedTests'
+  | 'failedTests'
+  | 'bugReports'
+  | 'regressionAnalysis'
+  | 'coverage'
+  | 'performanceReports'
+  | 'securityFindings'
+  | 'testHistory'
+  | 'teamActivity';
+
+export interface DashboardSectionMeta {
+  hasData: boolean;
+  count: number;
+}
+
 export interface DashboardAggregateResponse {
   organizationId: string;
   filters: DashboardFilters;
   repositories: Array<{ id: string; fullName: string }>;
+  repositoryItems?: DashboardRepositoryItem[];
   totals: {
     repositoriesCount: number;
     executionsCount: number;
@@ -23,11 +169,20 @@ export interface DashboardAggregateResponse {
     avgDurationMs: number;
     totalDurationMs: number;
   };
+  generatedTests?: {
+    runsCount: number;
+    totalCount: number;
+    approvedCount: number;
+    validCount: number;
+    items: DashboardGeneratedTestItem[];
+  };
+  failedTests?: DashboardFailedTestItem[];
   coverage: {
     latestLinePercent: number | null;
     latestBranchPercent: number | null;
     latestFunctionPercent: number | null;
     reportsCount: number;
+    recentReports?: DashboardCoverageReportItem[];
   };
   issues: {
     total: number;
@@ -38,12 +193,20 @@ export interface DashboardAggregateResponse {
     aiPotentialCount: number;
     bySeverity: Record<'critical' | 'high' | 'medium' | 'low' | 'info', number>;
     byCategory: Array<{ category: string; count: number; severityHighPlus: number }>;
+    recentIssues?: DashboardIssueItem[];
+  };
+  regression?: {
+    runsCount: number;
+    smartRunsCount: number;
+    fullRunsCount: number;
+    items: DashboardRegressionItem[];
   };
   performance: {
     runsCount: number;
     avgP95LatencyMs: number | null;
     avgThroughputRps: number | null;
     regressionsDetected: number;
+    recentRuns?: DashboardPerformanceRunItem[];
   };
   security: {
     scansCount: number;
@@ -51,7 +214,10 @@ export interface DashboardAggregateResponse {
     blockedScansCount: number;
     criticalFindingsCount: number;
     latestRiskScore: number | null;
+    recentFindings?: DashboardSecurityFindingItem[];
   };
+  testHistory?: DashboardTestHistoryItem[];
+  teamActivity?: DashboardTeamActivityItem[];
   trends: Array<{
     date: string;
     totalRuns: number;
@@ -93,10 +259,15 @@ export interface DashboardAggregateResponse {
     branch: string;
     commitSha: string | null;
     framework: string;
+    language?: string;
     status: string;
     durationMs: number;
+    testsPassed?: number;
+    testsFailed?: number;
+    testsSkipped?: number;
     createdAt: string;
   }>;
+  sections?: Record<DashboardSectionKey, DashboardSectionMeta>;
   hasData: boolean;
   generatedAt: string;
 }
