@@ -235,6 +235,10 @@ echo "${db_body}" | grep -q '0010_regression_selections.sql' || {
   echo "FAIL: regression selections migration not applied: ${db_body}" >&2
   exit 1
 }
+echo "${db_body}" | grep -q '0012_performance_and_security.sql' || {
+  echo "FAIL: performance and security migration not applied: ${db_body}" >&2
+  exit 1
+}
 
 echo "Checking web health at ${WEB_URL}/health..."
 web_health="$(curl -fsS --max-time 10 "${WEB_URL%/}/health")"
@@ -1201,6 +1205,97 @@ foreign_reg_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w 
 if [[ "${foreign_reg_code}" != "404" ]]; then
   rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
   echo "FAIL: expected 404 for outsider regression selection access, got ${foreign_reg_code}" >&2
+  exit 1
+fi
+
+# TEA-19: Performance testing endpoints (T109-T112) + regression comparison + cross-org isolation
+perf_base_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"tool":"k6","scenarioName":"smoke-baseline","targetUrl":"https://staging.example.com/api","limits":{"virtualUsers":10,"durationSeconds":10},"metrics":{"responseTimesMs":[30,40,50,60],"totalRequests":100,"failedRequests":0,"durationSeconds":10,"cpuPercent":25,"memoryMb":128}}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/performance-tests")"
+perf_base_code="$(echo "${perf_base_resp}" | tail -n 1)"
+perf_base_body="$(echo "${perf_base_resp}" | sed '$d')"
+if [[ "${perf_base_code}" != "201" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 201 from performance test run, got ${perf_base_code}: ${perf_base_body}" >&2
+  exit 1
+fi
+perf_run_id="$(echo "${perf_base_body}" | sed -n 's/.*"runId":"\([^"]*\)".*/\1/p' | head -n 1)"
+perf_get_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/performance-runs/${perf_run_id}")"
+echo "${perf_get_body}" | grep -q '"throughputRps":10' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: GET performance run missing throughputRps 10: ${perf_get_body}" >&2
+  exit 1
+}
+foreign_perf_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/performance-runs/${perf_run_id}")"
+if [[ "${foreign_perf_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider performance run access, got ${foreign_perf_code}" >&2
+  exit 1
+fi
+
+# TEA-19: Security scan endpoints (T114-T117) + safe production policy + report + cross-org isolation
+sec_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"environment":"staging","scanners":["semgrep","gitleaks","osv-scanner","trivy"],"sourceFiles":[{"path":"src/smoke.ts","content":"const q = `SELECT * FROM items WHERE id = ${id}`;"}],"dependencies":[{"name":"lodash","version":"4.17.15","filePath":"package.json"}]}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/security-scans")"
+sec_code="$(echo "${sec_resp}" | tail -n 1)"
+sec_body="$(echo "${sec_resp}" | sed '$d')"
+if [[ "${sec_code}" != "201" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 201 from security scan, got ${sec_code}: ${sec_body}" >&2
+  exit 1
+fi
+sec_scan_id="$(echo "${sec_body}" | sed -n 's/.*"scanId":"\([^"]*\)".*/\1/p' | head -n 1)"
+echo "${sec_body}" | grep -q 'CVE-2021-23337' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: security scan missing OSV CVE-2021-23337 finding: ${sec_body}" >&2
+  exit 1
+}
+sec_report_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/security-scans/${sec_scan_id}/report")"
+echo "${sec_report_body}" | grep -q '"status":"completed"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: security report missing completed status: ${sec_report_body}" >&2
+  exit 1
+}
+sec_blocked_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"environment":"production","targetUrl":"https://prod.example.com","authorized":true,"destructiveTestingRequested":true}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/security-scans")"
+echo "${sec_blocked_body}" | grep -q '"status":"blocked"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: destructive production security scan was not blocked: ${sec_blocked_body}" >&2
+  exit 1
+}
+foreign_sec_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/security-scans/${sec_scan_id}")"
+if [[ "${foreign_sec_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider security scan access, got ${foreign_sec_code}" >&2
+  exit 1
+fi
+
+# TEA-19: Dashboard aggregate API (T077, T079) with filters + cross-org isolation
+dash_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/dashboard?repositoryId=${repo_id}")"
+echo "${dash_body}" | grep -q '"hasData":true' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: dashboard aggregate missing hasData:true: ${dash_body}" >&2
+  exit 1
+}
+echo "${dash_body}" | grep -q '"latestPrStatus":' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: dashboard aggregate missing latestPrStatus: ${dash_body}" >&2
+  exit 1
+}
+foreign_dash_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/dashboard")"
+if [[ "${foreign_dash_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider dashboard access, got ${foreign_dash_code}" >&2
   exit 1
 fi
 

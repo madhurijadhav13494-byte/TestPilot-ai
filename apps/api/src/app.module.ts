@@ -12,14 +12,17 @@ import { LoggingModule } from './common/logging';
 import { MonitoringModule } from './common/monitoring';
 import { RbacModule } from './common/rbac';
 import { CoverageModule } from './coverage';
+import { DashboardModule } from './dashboard';
 import { ExecutionModule } from './execution';
 import { WorkerOrchestratorModule } from './execution/orchestrator';
 import { GenerationModule } from './generation';
 import { GithubIntegrationModule } from './github';
 import { IssuesModule } from './issues';
 import { OrganizationsModule } from './organizations';
+import { PerformanceModule } from './performance';
 import { RegressionModule } from './regression';
 import { RepairApprovalModule, RepairModule } from './repair';
+import { SecurityModule } from './security';
 
 @Module({
   imports: [
@@ -40,6 +43,9 @@ import { RepairApprovalModule, RepairModule } from './repair';
     ApiTestsModule,
     BrowserModule,
     CoverageModule,
+    PerformanceModule,
+    SecurityModule,
+    DashboardModule,
     RepairApprovalModule,
     RepairModule,
     HealthModule,

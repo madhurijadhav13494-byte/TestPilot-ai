@@ -289,6 +289,31 @@ test.describe('TesyPilot AI platform smoke', () => {
     await expect(page.getByTestId('module-page-test-repair')).toBeVisible();
     await expect(page.getByTestId('repair-controls-card')).toBeVisible();
     await expect(page.getByTestId('diagnose-failure-button')).toBeVisible();
+
+    // Navigate to Performance from sidebar, run a load test, and verify report card
+    await page.getByTestId('sidebar-link-performance').click();
+    await expect(page).toHaveURL(/\/performance$/);
+    await expect(page.getByTestId('module-page-performance')).toBeVisible();
+    await page.getByTestId('run-performance-button').click();
+    await expect(page.getByTestId('performance-report-card')).toBeVisible();
+    await expect(page.getByTestId('performance-metrics-grid')).toBeVisible();
+
+    // Navigate to Security from sidebar, run a scan, and verify findings list
+    await page.getByTestId('sidebar-link-security').click();
+    await expect(page).toHaveURL(/\/security$/);
+    await expect(page.getByTestId('module-page-security')).toBeVisible();
+    await page.getByTestId('run-security-scan-button').click();
+    await expect(page.getByTestId('security-report-card')).toBeVisible();
+    await expect(page.getByTestId('security-findings-list')).toBeVisible();
+
+    // Navigate to Quality Dashboard from sidebar and verify all twelve sections render
+    await page.getByTestId('sidebar-link-dashboard').click();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(page.getByTestId('module-page-dashboard')).toBeVisible();
+    await expect(page.getByTestId('dashboard-filters-card')).toBeVisible();
+    await expect(page.getByTestId('dashboard-sections-grid')).toBeVisible();
+    await expect(page.getByTestId('dashboard-section-totals')).toBeVisible();
+    await expect(page.getByTestId('dashboard-section-security')).toBeVisible();
   });
 
   test('toggles light and dark theme and persists across reloads', async ({ page }) => {

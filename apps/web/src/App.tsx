@@ -3,14 +3,17 @@ import { AnalysisPage, KnowledgeGraphPage } from './pages/analysis';
 import { ApiTestsPage } from './pages/api-tests';
 import { AuthPage, getCurrentSession, logoutUser, type AuthUser } from './pages/auth';
 import { CoveragePage } from './pages/coverage';
+import { DashboardPage } from './pages/dashboard';
 import { E2ETestingPage } from './pages/e2e';
 import { ExecutionsPage } from './pages/executions';
 import { GenerationPage } from './pages/generation';
 import { IssuesPage } from './pages/issues';
 import { OrganizationsPage, OrgMembersPage } from './pages/orgs';
+import { PerformancePage } from './pages/performance';
 import { RegressionPage } from './pages/regression';
 import { RepairPage } from './pages/repair';
 import { RepositoriesPage, RepositoryEventsPage } from './pages/repos';
+import { SecurityPage } from './pages/security';
 import { applyThemeTokens, type ThemeMode } from './theme/tokens';
 
 export type Theme = ThemeMode;
@@ -1373,6 +1376,48 @@ export function App() {
             />
           ) : route === '/regression' ? (
             <RegressionPage
+              currentUser={currentUser}
+              sessionLoading={sessionLoading}
+              onNavigateLogin={() => {
+                setAuthNotice(null);
+                navigate('/login');
+              }}
+              onNavigateRegister={() => {
+                setAuthNotice(null);
+                navigate('/register');
+              }}
+              onNavigateHome={() => navigate('/')}
+            />
+          ) : route === '/performance' ? (
+            <PerformancePage
+              currentUser={currentUser}
+              sessionLoading={sessionLoading}
+              onNavigateLogin={() => {
+                setAuthNotice(null);
+                navigate('/login');
+              }}
+              onNavigateRegister={() => {
+                setAuthNotice(null);
+                navigate('/register');
+              }}
+              onNavigateHome={() => navigate('/')}
+            />
+          ) : route === '/security' ? (
+            <SecurityPage
+              currentUser={currentUser}
+              sessionLoading={sessionLoading}
+              onNavigateLogin={() => {
+                setAuthNotice(null);
+                navigate('/login');
+              }}
+              onNavigateRegister={() => {
+                setAuthNotice(null);
+                navigate('/register');
+              }}
+              onNavigateHome={() => navigate('/')}
+            />
+          ) : route === '/dashboard' ? (
+            <DashboardPage
               currentUser={currentUser}
               sessionLoading={sessionLoading}
               onNavigateLogin={() => {
