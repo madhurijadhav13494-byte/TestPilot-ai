@@ -63,6 +63,10 @@ export const envSchema = z.object({
   WORKER_TIMEOUT_MS: z.coerce.number().int().min(1000).max(3600000).default(300000),
   WORKER_MEMORY_MB: z.coerce.number().int().min(64).max(16384).default(512),
   ARTIFACTS_DIR: z.string().trim().min(1).default('./artifacts'),
+  BACKUP_DIR: z.string().trim().min(1).default('./backups'),
+  BACKUP_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(14),
+  BACKUP_SCRIPT_PATH: optionalNonEmptyString,
+  DEPLOY_WORKFLOW_PATH: optionalNonEmptyString,
   ALERT_WEBHOOK_URL: z.preprocess(
     (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
     urlWithProtocols(['http:', 'https:'], 'ALERT_WEBHOOK_URL').optional(),

@@ -43,6 +43,14 @@ echo "${api_body}" | grep -q '"storage":{"status":"ok"' || {
   echo "FAIL: API health storage check not ok: ${api_body}" >&2
   exit 1
 }
+echo "${api_body}" | grep -q '"deployment":{"status":"ok"' || {
+  echo "FAIL: API health deployment check not ok: ${api_body}" >&2
+  exit 1
+}
+echo "${api_body}" | grep -q '"backup":{"status":"ok"' || {
+  echo "FAIL: API health backup check not ok: ${api_body}" >&2
+  exit 1
+}
 echo "${api_body}" | grep -q '"monitoring":{"status":"ok"' || {
   echo "FAIL: API health monitoring status not ok: ${api_body}" >&2
   exit 1
@@ -94,6 +102,38 @@ echo "${storage_body}" | grep -q '"status":"ok"' || {
 }
 echo "${storage_body}" | grep -q '"writable":true' || {
   echo "FAIL: API storage health not writable: ${storage_body}" >&2
+  exit 1
+}
+
+echo "Checking API deployment health at ${API_URL}/api/v1/health/deployment..."
+deploy_body="$(curl -fsS --max-time 10 "${API_URL%/}/api/v1/health/deployment")"
+echo "${deploy_body}" | grep -q '"status":"ok"' || {
+  echo "FAIL: API deployment health payload unexpected: ${deploy_body}" >&2
+  exit 1
+}
+echo "${deploy_body}" | grep -q '"pipelineConfigured":true' || {
+  echo "FAIL: API deployment pipeline not configured: ${deploy_body}" >&2
+  exit 1
+}
+for env_name in dev staging production; do
+  echo "${deploy_body}" | grep -q "\"${env_name}\"" || {
+    echo "FAIL: API deployment environments missing '${env_name}': ${deploy_body}" >&2
+    exit 1
+  }
+done
+
+echo "Checking API backup health at ${API_URL}/api/v1/health/backup..."
+backup_body="$(curl -fsS --max-time 10 "${API_URL%/}/api/v1/health/backup")"
+echo "${backup_body}" | grep -q '"status":"ok"' || {
+  echo "FAIL: API backup health payload unexpected: ${backup_body}" >&2
+  exit 1
+}
+echo "${backup_body}" | grep -q '"scriptAvailable":true' || {
+  echo "FAIL: API backup script not available: ${backup_body}" >&2
+  exit 1
+}
+echo "${backup_body}" | grep -q '"backupDirWritable":true' || {
+  echo "FAIL: API backup directory not writable: ${backup_body}" >&2
   exit 1
 }
 
@@ -190,6 +230,18 @@ echo "${proxy_db_body}" | grep -q '"status":"ok"' || {
 }
 echo "${proxy_db_body}" | grep -q '"table":"schema_migrations"' || {
   echo "FAIL: proxied database migrations table missing: ${proxy_db_body}" >&2
+  exit 1
+}
+
+echo "Checking web-to-API proxy deployment and backup health..."
+proxy_deploy_body="$(curl -fsS --max-time 10 "${WEB_URL%/}/api/v1/health/deployment")"
+echo "${proxy_deploy_body}" | grep -q '"pipelineConfigured":true' || {
+  echo "FAIL: proxied deployment health payload unexpected: ${proxy_deploy_body}" >&2
+  exit 1
+}
+proxy_backup_body="$(curl -fsS --max-time 10 "${WEB_URL%/}/api/v1/health/backup")"
+echo "${proxy_backup_body}" | grep -q '"scriptAvailable":true' || {
+  echo "FAIL: proxied backup health payload unexpected: ${proxy_backup_body}" >&2
   exit 1
 }
 

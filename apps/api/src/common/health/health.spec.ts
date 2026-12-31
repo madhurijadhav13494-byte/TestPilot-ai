@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises';
 import * as net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,7 +11,7 @@ import { DatabaseHealthStatus, DatabaseService } from '../database';
 import { MetricsService } from '../monitoring';
 import { ORGANIZATION_ID_HEADER, ORGANIZATION_ROLES, ROLE_LABELS, RbacService } from '../rbac';
 import { HealthController } from './health.controller';
-import { HealthService } from './health.service';
+import { extractWorkflowEnvironments, HealthService } from './health.service';
 import { checkRedisHealth } from './redis-health.util';
 
 function createMockResponse() {
@@ -36,7 +36,10 @@ async function startFakeRespServer(
   const port = typeof address === 'object' && address ? address.port : 0;
   return {
     port,
-    close: () => new Promise<void>((resolve, reject) => server.close((err) => (err ? reject(err) : resolve()))),
+    close: () =>
+      new Promise<void>((resolve, reject) =>
+        server.close((err) => (err ? reject(err) : resolve())),
+      ),
   };
 }
 
@@ -101,7 +104,10 @@ describe('HealthModule', () => {
     });
 
     try {
-      const authOk = await checkRedisHealth(`redis://:secretpass@127.0.0.1:${authServer.port}`, 1000);
+      const authOk = await checkRedisHealth(
+        `redis://:secretpass@127.0.0.1:${authServer.port}`,
+        1000,
+      );
       expect(authOk.status).toBe('ok');
     } finally {
       await authServer.close();
@@ -112,12 +118,13 @@ describe('HealthModule', () => {
     expect(closedPortResult.error).toBeDefined();
   });
 
-  it('returns 200 with real database, cache, storage, rbac, monitoring, and secrets health', async () => {
+  it('returns 200 with real database, cache, storage, deployment, backup, rbac, monitoring, and secrets health', async () => {
     const server = await startFakeRespServer((data, socket) => {
       if (data.includes('PING')) socket.write('+PONG\r\n');
     });
 
     try {
+      const backupDir = join(tempDir, 'backups');
       const config = new ConfigService<EnvConfig, true>({
         NODE_ENV: 'test',
         REDIS_URL: `redis://127.0.0.1:${server.port}`,
@@ -125,6 +132,8 @@ describe('HealthModule', () => {
         DATABASE_URL: 'postgresql://teatpilot:teatpilot@localhost:5432/teatpilot',
         SESSION_SECRET: 'a-very-secure-session-secret-with-at-least-32-chars',
         ARTIFACTS_DIR: tempDir,
+        BACKUP_DIR: backupDir,
+        BACKUP_RETENTION_DAYS: 14,
       } as EnvConfig);
       const database = {
         checkHealth: vi.fn(async () => healthyDatabase),
@@ -146,6 +155,22 @@ describe('HealthModule', () => {
       expect(health.database).toEqual(healthyDatabase);
       expect(health.cache).toMatchObject({ status: 'ok', type: 'redis', response: 'PONG' });
       expect(health.storage).toMatchObject({ status: 'ok', type: 'filesystem', writable: true });
+      expect(health.deployment).toMatchObject({
+        status: 'ok',
+        activeEnvironment: 'test',
+        pipelineConfigured: true,
+        pipelinePath: '.github/workflows/deploy.yml',
+        environments: ['dev', 'staging', 'production'],
+      });
+      expect(health.backup).toMatchObject({
+        status: 'ok',
+        scriptAvailable: true,
+        scriptPath: 'db/backup/backup.sh',
+        backupDirWritable: true,
+        retentionDays: 14,
+        backupCount: 0,
+        latestBackup: null,
+      });
       expect(health.rbac).toEqual(rbacStatus);
       expect(health.monitoring.status).toBe('ok');
       expect(health.secrets).toMatchObject({
@@ -164,9 +189,127 @@ describe('HealthModule', () => {
       const storageHealth = await controller.getStorageHealth(storageRes);
       expect(storageRes.status).toHaveBeenCalledWith(HttpStatus.OK);
       expect(storageHealth.writable).toBe(true);
+
+      const deploymentRes = createMockResponse();
+      const deploymentHealth = await controller.getDeploymentHealth(deploymentRes);
+      expect(deploymentRes.status).toHaveBeenCalledWith(HttpStatus.OK);
+      expect(deploymentHealth.environments).toEqual(['dev', 'staging', 'production']);
+
+      const backupRes = createMockResponse();
+      const backupHealth = await controller.getBackupHealth(backupRes);
+      expect(backupRes.status).toHaveBeenCalledWith(HttpStatus.OK);
+      expect(backupHealth.scriptAvailable).toBe(true);
     } finally {
       await server.close();
     }
+  });
+
+  it('reports existing backup archives accurately and returns 503 for missing workflow or backup script', async () => {
+    const olderArchive = join(tempDir, 'teatpilot-20261201T000000Z.dump');
+    const newerArchive = join(tempDir, 'teatpilot-20261230T120000Z.sql.gz');
+    await writeFile(olderArchive, 'older-dump-data', 'utf8');
+    await writeFile(newerArchive, 'newer-compressed-sql-backup-payload', 'utf8');
+    await utimes(olderArchive, new Date('2026-12-01T00:00:00Z'), new Date('2026-12-01T00:00:00Z'));
+    await utimes(newerArchive, new Date('2026-12-30T12:00:00Z'), new Date('2026-12-30T12:00:00Z'));
+    await writeFile(join(tempDir, 'notes.txt'), 'not-a-backup', 'utf8');
+
+    const config = new ConfigService<EnvConfig, true>({
+      NODE_ENV: 'staging',
+      REDIS_URL: 'redis://127.0.0.1:6379',
+      REDIS_HEALTH_TIMEOUT_MS: 500,
+      DATABASE_URL: 'postgresql://teatpilot:teatpilot@localhost:5432/teatpilot',
+      SESSION_SECRET: 'a-very-secure-session-secret-with-at-least-32-chars',
+      ARTIFACTS_DIR: tempDir,
+      BACKUP_DIR: tempDir,
+      BACKUP_RETENTION_DAYS: 30,
+    } as EnvConfig);
+    const database = {
+      checkHealth: vi.fn(async () => healthyDatabase),
+    } as unknown as DatabaseService;
+    const rbac = {
+      getStatus: vi.fn(() => rbacStatus),
+    } as unknown as RbacService;
+
+    const service = new HealthService(
+      config,
+      database,
+      rbac,
+      new MetricsService(),
+      new SecretsService(config),
+    );
+    const controller = new HealthController(service);
+
+    const backupRes = createMockResponse();
+    const backup = await controller.getBackupHealth(backupRes);
+    expect(backupRes.status).toHaveBeenCalledWith(HttpStatus.OK);
+    expect(backup.backupCount).toBe(2);
+    expect(backup.retentionDays).toBe(30);
+    expect(backup.latestBackup).toMatchObject({
+      file: 'teatpilot-20261230T120000Z.sql.gz',
+      sizeBytes: 'newer-compressed-sql-backup-payload'.length,
+    });
+
+    const partialWorkflowPath = join(tempDir, 'deploy-partial.yml');
+    await writeFile(
+      partialWorkflowPath,
+      'jobs:\n  deploy-dev:\n    environment:\n      name: dev\n',
+      'utf8',
+    );
+    const nonExecScriptPath = join(tempDir, 'backup-not-exec.sh');
+    await writeFile(nonExecScriptPath, '#!/usr/bin/env bash\n', 'utf8');
+    await chmod(nonExecScriptPath, 0o644);
+
+    const brokenConfig = new ConfigService<EnvConfig, true>({
+      NODE_ENV: 'production',
+      REDIS_URL: 'redis://127.0.0.1:6379',
+      REDIS_HEALTH_TIMEOUT_MS: 500,
+      DATABASE_URL: 'postgresql://teatpilot:teatpilot@localhost:5432/teatpilot',
+      SESSION_SECRET: 'a-very-secure-session-secret-with-at-least-32-chars',
+      ARTIFACTS_DIR: tempDir,
+      BACKUP_DIR: tempDir,
+      BACKUP_RETENTION_DAYS: 14,
+      DEPLOY_WORKFLOW_PATH: partialWorkflowPath,
+      BACKUP_SCRIPT_PATH: nonExecScriptPath,
+    } as EnvConfig);
+
+    const brokenController = new HealthController(
+      new HealthService(
+        brokenConfig,
+        database,
+        rbac,
+        new MetricsService(),
+        new SecretsService(brokenConfig),
+      ),
+    );
+
+    const deployRes = createMockResponse();
+    const deployStatus = await brokenController.getDeploymentHealth(deployRes);
+    expect(deployRes.status).toHaveBeenCalledWith(HttpStatus.SERVICE_UNAVAILABLE);
+    expect(deployStatus.pipelineConfigured).toBe(false);
+    expect(deployStatus.environments).toEqual(['dev']);
+    expect(deployStatus.error).toContain('staging');
+
+    const brokenBackupRes = createMockResponse();
+    const brokenBackupStatus = await brokenController.getBackupHealth(brokenBackupRes);
+    expect(brokenBackupRes.status).toHaveBeenCalledWith(HttpStatus.SERVICE_UNAVAILABLE);
+    expect(brokenBackupStatus.scriptAvailable).toBe(false);
+  });
+
+  it('extracts both inline and block GitHub Actions environment names', () => {
+    const sample = [
+      'jobs:',
+      '  a:',
+      '    environment: dev',
+      '  b:',
+      '    environment:',
+      '      name: staging',
+      '      url: https://staging.example.com',
+      '  c:',
+      '    environment:',
+      '      name: production',
+    ].join('\n');
+
+    expect(extractWorkflowEnvironments(sample)).toEqual(['dev', 'staging', 'production']);
   });
 
   it('returns 503 when Redis cache is unreachable', async () => {
@@ -177,6 +320,8 @@ describe('HealthModule', () => {
       DATABASE_URL: 'postgresql://teatpilot:teatpilot@localhost:5432/teatpilot',
       SESSION_SECRET: 'a-very-secure-session-secret-with-at-least-32-chars',
       ARTIFACTS_DIR: tempDir,
+      BACKUP_DIR: join(tempDir, 'backups'),
+      BACKUP_RETENTION_DAYS: 14,
     } as EnvConfig);
     const database = {
       checkHealth: vi.fn(async () => healthyDatabase),
@@ -200,5 +345,7 @@ describe('HealthModule', () => {
     expect(health.database.status).toBe('ok');
     expect(health.cache.status).toBe('error');
     expect(health.storage.status).toBe('ok');
+    expect(health.deployment.status).toBe('ok');
+    expect(health.backup.status).toBe('ok');
   });
 });

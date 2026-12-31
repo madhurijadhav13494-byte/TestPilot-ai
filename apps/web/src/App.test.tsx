@@ -61,6 +61,28 @@ const healthyPayload = {
     writable: true,
     latencyMs: 1,
   },
+  deployment: {
+    status: 'ok',
+    activeEnvironment: 'development',
+    pipelineConfigured: true,
+    pipelinePath: '.github/workflows/deploy.yml',
+    environments: ['dev', 'staging', 'production'],
+  },
+  backup: {
+    status: 'ok',
+    scriptAvailable: true,
+    scriptPath: 'db/backup/backup.sh',
+    backupDir: '/tmp/teatpilot-backups',
+    backupDirWritable: true,
+    retentionDays: 14,
+    backupCount: 2,
+    latestBackup: {
+      file: 'teatpilot-20261231T090000Z.dump',
+      sizeBytes: 4096,
+      createdAt: '2026-12-31T09:00:00.000Z',
+    },
+    latencyMs: 1,
+  },
   rbac: {
     status: 'ok',
     roles: ['admin', 'developer', 'qa_engineer', 'viewer'],
@@ -203,6 +225,22 @@ describe('App', () => {
       expect(screen.getByTestId('storage-status')).toHaveTextContent('Writable');
       expect(screen.getByTestId('storage-writable')).toHaveTextContent('Yes');
       expect(screen.getByTestId('storage-path')).toHaveTextContent('/tmp/teatpilot-artifacts');
+      expect(screen.getByTestId('deployment-status')).toHaveTextContent('Configured');
+      expect(screen.getByTestId('deployment-active-env')).toHaveTextContent('development');
+      expect(screen.getByTestId('deployment-environments')).toHaveTextContent(
+        'dev, staging, production',
+      );
+      expect(screen.getByTestId('deployment-pipeline-file')).toHaveTextContent(
+        '.github/workflows/deploy.yml',
+      );
+      expect(screen.getByTestId('backup-status')).toHaveTextContent('Ready');
+      expect(screen.getByTestId('backup-script-status')).toHaveTextContent('Available');
+      expect(screen.getByTestId('backup-dir-status')).toHaveTextContent('Writable');
+      expect(screen.getByTestId('backup-retention')).toHaveTextContent('14 days');
+      expect(screen.getByTestId('backup-count')).toHaveTextContent('2');
+      expect(screen.getByTestId('backup-latest')).toHaveTextContent(
+        'teatpilot-20261231T090000Z.dump',
+      );
       expect(screen.getByTestId('monitoring-status')).toHaveTextContent('Healthy');
       expect(screen.getByTestId('monitoring-requests')).toHaveTextContent('14');
       expect(screen.getByTestId('monitoring-errors')).toHaveTextContent('0');
@@ -238,6 +276,25 @@ describe('App', () => {
               latencyMs: 1,
               error: 'EACCES: permission denied',
             },
+            deployment: {
+              status: 'error',
+              activeEnvironment: 'production',
+              pipelineConfigured: false,
+              pipelinePath: '.github/workflows/deploy.yml',
+              environments: ['dev'],
+              error: 'Deployment workflow missing environments: staging, production',
+            },
+            backup: {
+              status: 'error',
+              scriptAvailable: false,
+              scriptPath: 'db/backup/backup.sh',
+              backupDir: '/tmp/teatpilot-backups',
+              backupDirWritable: false,
+              retentionDays: 14,
+              backupCount: 0,
+              latestBackup: null,
+              error: 'Backup script unavailable',
+            },
           }),
           { status: 503 },
         ),
@@ -253,6 +310,11 @@ describe('App', () => {
       expect(screen.getByTestId('cache-error')).toHaveTextContent('redis:6379');
       expect(screen.getByTestId('storage-status')).toHaveTextContent('Unavailable');
       expect(screen.getByTestId('storage-error')).toHaveTextContent('EACCES');
+      expect(screen.getByTestId('deployment-status')).toHaveTextContent('Incomplete');
+      expect(screen.getByTestId('deployment-error')).toHaveTextContent('staging, production');
+      expect(screen.getByTestId('backup-status')).toHaveTextContent('Unavailable');
+      expect(screen.getByTestId('backup-script-status')).toHaveTextContent('Missing');
+      expect(screen.getByTestId('backup-error')).toHaveTextContent('Backup script unavailable');
     });
   });
 

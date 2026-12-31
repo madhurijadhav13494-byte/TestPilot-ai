@@ -2,7 +2,13 @@ import { Controller, Get, HttpStatus, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { DatabaseHealthStatus } from '../database';
 import { HealthService } from './health.service';
-import type { CacheHealthStatus, HealthResponse, StorageHealthStatus } from './health.types';
+import type {
+  BackupHealthStatus,
+  CacheHealthStatus,
+  DeploymentHealthStatus,
+  HealthResponse,
+  StorageHealthStatus,
+} from './health.types';
 
 @Controller('health')
 export class HealthController {
@@ -36,5 +42,21 @@ export class HealthController {
     const storage = await this.healthService.checkStorage();
     res.status(storage.status === 'ok' ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE);
     return storage;
+  }
+
+  @Get('deployment')
+  async getDeploymentHealth(
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<DeploymentHealthStatus> {
+    const deployment = await this.healthService.checkDeployment();
+    res.status(deployment.status === 'ok' ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE);
+    return deployment;
+  }
+
+  @Get('backup')
+  async getBackupHealth(@Res({ passthrough: true }) res: Response): Promise<BackupHealthStatus> {
+    const backup = await this.healthService.checkBackup();
+    res.status(backup.status === 'ok' ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE);
+    return backup;
   }
 }

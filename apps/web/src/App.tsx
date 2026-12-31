@@ -246,6 +246,34 @@ interface StorageHealthPayload {
   error?: string;
 }
 
+interface DeploymentHealthPayload {
+  status: 'ok' | 'error';
+  activeEnvironment?: string;
+  pipelineConfigured?: boolean;
+  pipelinePath?: string;
+  environments?: string[];
+  error?: string;
+}
+
+interface BackupArchivePayload {
+  file: string;
+  sizeBytes: number;
+  createdAt: string;
+}
+
+interface BackupHealthPayload {
+  status: 'ok' | 'error';
+  scriptAvailable?: boolean;
+  scriptPath?: string;
+  backupDir?: string;
+  backupDirWritable?: boolean;
+  retentionDays?: number;
+  backupCount?: number;
+  latestBackup?: BackupArchivePayload | null;
+  latencyMs?: number;
+  error?: string;
+}
+
 interface MonitoringSummaryPayload {
   status: 'ok';
   totalRequests: number;
@@ -273,6 +301,8 @@ interface ApiHealthPayload {
   database?: DatabaseHealthPayload;
   cache?: CacheHealthPayload;
   storage?: StorageHealthPayload;
+  deployment?: DeploymentHealthPayload;
+  backup?: BackupHealthPayload;
   rbac?: RbacStatusPayload;
   monitoring?: MonitoringSummaryPayload;
   secrets?: SecretsStatusSummaryPayload;
@@ -906,6 +936,12 @@ export function App() {
   const storage = health?.storage;
   const storageState: ConnectionState =
     apiStatus === 'loading' ? 'loading' : storage?.status === 'ok' ? 'connected' : 'unavailable';
+  const deployment = health?.deployment;
+  const deploymentState: ConnectionState =
+    apiStatus === 'loading' ? 'loading' : deployment?.status === 'ok' ? 'connected' : 'unavailable';
+  const backup = health?.backup;
+  const backupState: ConnectionState =
+    apiStatus === 'loading' ? 'loading' : backup?.status === 'ok' ? 'connected' : 'unavailable';
   const migrationSummary = getMigrationSummary(dbState, db);
   const activeModule = MODULE_BY_PATH.get(route) ?? null;
 
@@ -1450,15 +1486,127 @@ export function App() {
                       <div className="status-meta-row">
                         <dt>Latency</dt>
                         <dd data-testid="storage-latency">
-                          {typeof storage?.latencyMs === 'number'
-                            ? `${storage.latencyMs} ms`
-                            : '—'}
+                          {typeof storage?.latencyMs === 'number' ? `${storage.latencyMs} ms` : '—'}
                         </dd>
                       </div>
                     </dl>
                     {storage?.error && (
                       <p className="status-error-text" data-testid="storage-error">
                         {storage.error}
+                      </p>
+                    )}
+                  </article>
+
+                  <article className="status-card" data-testid="deployment-status-card">
+                    <div className="status-card-header">
+                      <h3 className="feature-card-title">Deployment Pipeline</h3>
+                      <span
+                        className={pillClass(
+                          deploymentState === 'connected'
+                            ? 'ok'
+                            : deploymentState === 'unavailable'
+                              ? 'error'
+                              : 'loading',
+                        )}
+                        data-testid="deployment-status"
+                      >
+                        {deploymentState === 'connected'
+                          ? 'Configured'
+                          : deploymentState === 'unavailable'
+                            ? 'Incomplete'
+                            : 'Checking...'}
+                      </span>
+                    </div>
+                    <dl className="status-meta">
+                      <div className="status-meta-row">
+                        <dt>Active Environment</dt>
+                        <dd data-testid="deployment-active-env">
+                          {deployment?.activeEnvironment ?? '—'}
+                        </dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Environments</dt>
+                        <dd data-testid="deployment-environments">
+                          {deployment?.environments && deployment.environments.length > 0
+                            ? deployment.environments.join(', ')
+                            : '—'}
+                        </dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Pipeline File</dt>
+                        <dd data-testid="deployment-pipeline-file">
+                          {deployment?.pipelinePath ?? '—'}
+                        </dd>
+                      </div>
+                    </dl>
+                    {deployment?.error && (
+                      <p className="status-error-text" data-testid="deployment-error">
+                        {deployment.error}
+                      </p>
+                    )}
+                  </article>
+
+                  <article className="status-card" data-testid="backup-status-card">
+                    <div className="status-card-header">
+                      <h3 className="feature-card-title">Database Backups</h3>
+                      <span
+                        className={pillClass(
+                          backupState === 'connected'
+                            ? 'ok'
+                            : backupState === 'unavailable'
+                              ? 'error'
+                              : 'loading',
+                        )}
+                        data-testid="backup-status"
+                      >
+                        {backupState === 'connected'
+                          ? 'Ready'
+                          : backupState === 'unavailable'
+                            ? 'Unavailable'
+                            : 'Checking...'}
+                      </span>
+                    </div>
+                    <dl className="status-meta">
+                      <div className="status-meta-row">
+                        <dt>Job Script</dt>
+                        <dd data-testid="backup-script-status">
+                          {backup ? (backup.scriptAvailable ? 'Available' : 'Missing') : '—'}
+                        </dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Backup Directory</dt>
+                        <dd data-testid="backup-dir-status">
+                          {typeof backup?.backupDirWritable === 'boolean'
+                            ? backup.backupDirWritable
+                              ? 'Writable'
+                              : 'Unavailable'
+                            : '—'}
+                        </dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Retention</dt>
+                        <dd data-testid="backup-retention">
+                          {typeof backup?.retentionDays === 'number'
+                            ? `${backup.retentionDays} days`
+                            : '—'}
+                        </dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Archives</dt>
+                        <dd data-testid="backup-count">
+                          {typeof backup?.backupCount === 'number' ? backup.backupCount : '—'}
+                        </dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Latest Backup</dt>
+                        <dd data-testid="backup-latest">
+                          {backup ? (backup.latestBackup?.file ?? 'None recorded yet') : '—'}
+                        </dd>
+                      </div>
+                    </dl>
+                    {backup?.error && (
+                      <p className="status-error-text" data-testid="backup-error">
+                        {backup.error}
                       </p>
                     )}
                   </article>
@@ -1479,8 +1627,7 @@ export function App() {
                       >
                         {apiStatus === 'loading'
                           ? 'Checking...'
-                          : health?.monitoring?.status === 'ok' &&
-                              health?.secrets?.status === 'ok'
+                          : health?.monitoring?.status === 'ok' && health?.secrets?.status === 'ok'
                             ? 'Healthy'
                             : 'Degraded'}
                       </span>

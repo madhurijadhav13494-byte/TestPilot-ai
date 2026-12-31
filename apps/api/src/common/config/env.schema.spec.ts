@@ -20,6 +20,10 @@ describe('validateEnv', () => {
     expect(config.WORKER_TIMEOUT_MS).toBe(300000);
     expect(config.WORKER_MEMORY_MB).toBe(512);
     expect(config.ARTIFACTS_DIR).toBe('./artifacts');
+    expect(config.BACKUP_DIR).toBe('./backups');
+    expect(config.BACKUP_RETENTION_DAYS).toBe(14);
+    expect(config.BACKUP_SCRIPT_PATH).toBeUndefined();
+    expect(config.DEPLOY_WORKFLOW_PATH).toBeUndefined();
     expect(config.DATABASE_POOL_MAX).toBe(10);
     expect(config.DATABASE_CONNECTION_TIMEOUT_MS).toBe(5000);
     expect(config.DATABASE_RUN_MIGRATIONS).toBe(true);

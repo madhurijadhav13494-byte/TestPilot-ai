@@ -26,6 +26,8 @@ RUN --mount=type=cache,target=/root/.npm npm install --omit=dev --workspace=@tea
 
 COPY --from=builder /app/apps/api/dist ./apps/api/dist
 COPY db/migrations ./db/migrations
+COPY db/backup ./db/backup
+COPY .github/workflows/deploy.yml ./.github/workflows/deploy.yml
 
 WORKDIR /app/apps/api
 EXPOSE 3000

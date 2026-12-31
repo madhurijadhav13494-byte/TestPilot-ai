@@ -1,0 +1,291 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target deployment environment
+        required: true
+        type: choice
+        options:
+          - dev
+          - staging
+          - production
+      image_tag:
+        description: Container image tag to deploy (defaults to commit SHA)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: deploy-${{ github.event.inputs.environment || 'dev' }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ghcr.io/${{ github.repository }}
+
+jobs:
+  verify:
+    name: Verify (Lint, Typecheck, Build, Test)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check formatting
+        run: npm run format:check
+
+      - name: Run linter
+        run: npm run lint
+
+      - name: Typecheck workspaces
+        run: npm run typecheck
+
+      - name: Build workspaces
+        run: npm run build
+
+      - name: Run tests
+        run: npm test
+
+      - name: Validate backup scripts syntax
+        run: |
+          bash -n db/backup/backup.sh
+          bash -n db/backup/restore.sh
+
+  build:
+    name: Build & Push Images (${{ matrix.service }})
+    needs: verify
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - service: api
+            dockerfile: apps/api/Dockerfile
+          - service: web
+            dockerfile: apps/web/Dockerfile
+          - service: worker
+            dockerfile: workers/worker-base/Dockerfile
+
+    outputs:
+      image_tag: ${{ steps.meta.outputs.version }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract image metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.IMAGE_PREFIX }}-${{ matrix.service }}
+          tags: |
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push container image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  deploy-dev:
+    name: Deploy to dev
+    needs: build
+    if: github.event_name == 'push' || github.event.inputs.environment == 'dev'
+    runs-on: ubuntu-latest
+    environment:
+      name: dev
+      url: ${{ vars.APP_URL }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve image tag
+        id: release
+        run: |
+          TAG="${{ github.event.inputs.image_tag || format('sha-{0}', github.sha) }}"
+          echo "tag=${TAG:0:44}" >> "$GITHUB_OUTPUT"
+
+      - name: Validate dev environment configuration
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+          API_URL: ${{ vars.API_URL }}
+          DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          test -n "${APP_URL}" || { echo "Missing vars.APP_URL for dev" >&2; exit 1; }
+          test -n "${API_URL}" || { echo "Missing vars.API_URL for dev" >&2; exit 1; }
+          test -n "${DEPLOY_WEBHOOK_URL}" || { echo "Missing secrets.DEPLOY_WEBHOOK_URL for dev" >&2; exit 1; }
+          test -n "${DATABASE_URL}" || { echo "Missing secrets.DATABASE_URL for dev" >&2; exit 1; }
+
+      - name: Trigger dev rollout
+        env:
+          DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+          IMAGE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          curl -fsS -X POST "${DEPLOY_WEBHOOK_URL}" \
+            -H 'Content-Type: application/json' \
+            -H "Authorization: Bearer ${DEPLOY_TOKEN}" \
+            -d "{\"environment\":\"dev\",\"imageTag\":\"${IMAGE_TAG}\",\"commit\":\"${GITHUB_SHA}\"}"
+
+      - name: Run smoke checks against dev
+        env:
+          AIDLC_URL_WEB: ${{ vars.APP_URL }}
+          AIDLC_URL_API: ${{ vars.API_URL }}
+        run: bash scripts/smoke.sh
+
+  deploy-staging:
+    name: Deploy to staging
+    needs: build
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      (github.event.inputs.environment == 'staging' || github.event.inputs.environment == 'production')
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: ${{ vars.APP_URL }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve image tag
+        id: release
+        run: |
+          TAG="${{ github.event.inputs.image_tag || format('sha-{0}', github.sha) }}"
+          echo "tag=${TAG:0:44}" >> "$GITHUB_OUTPUT"
+
+      - name: Validate staging environment configuration
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+          API_URL: ${{ vars.API_URL }}
+          DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          test -n "${APP_URL}" || { echo "Missing vars.APP_URL for staging" >&2; exit 1; }
+          test -n "${API_URL}" || { echo "Missing vars.API_URL for staging" >&2; exit 1; }
+          test -n "${DEPLOY_WEBHOOK_URL}" || { echo "Missing secrets.DEPLOY_WEBHOOK_URL for staging" >&2; exit 1; }
+          test -n "${DATABASE_URL}" || { echo "Missing secrets.DATABASE_URL for staging" >&2; exit 1; }
+
+      - name: Run pre-deploy database backup (staging)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BACKUP_DIR: ${{ runner.temp }}/teatpilot-backups-staging
+          BACKUP_RETENTION_DAYS: '14'
+          BACKUP_PREFIX: teatpilot-staging
+        run: bash db/backup/backup.sh
+
+      - name: Trigger staging rollout
+        env:
+          DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+          IMAGE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          curl -fsS -X POST "${DEPLOY_WEBHOOK_URL}" \
+            -H 'Content-Type: application/json' \
+            -H "Authorization: Bearer ${DEPLOY_TOKEN}" \
+            -d "{\"environment\":\"staging\",\"imageTag\":\"${IMAGE_TAG}\",\"commit\":\"${GITHUB_SHA}\"}"
+
+      - name: Run smoke checks against staging
+        env:
+          AIDLC_URL_WEB: ${{ vars.APP_URL }}
+          AIDLC_URL_API: ${{ vars.API_URL }}
+        run: bash scripts/smoke.sh
+
+  deploy-production:
+    name: Deploy to production
+    needs: deploy-staging
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.environment == 'production'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ vars.APP_URL }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve image tag
+        id: release
+        run: |
+          TAG="${{ github.event.inputs.image_tag || format('sha-{0}', github.sha) }}"
+          echo "tag=${TAG:0:44}" >> "$GITHUB_OUTPUT"
+
+      - name: Validate production environment configuration
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+          API_URL: ${{ vars.API_URL }}
+          DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          test -n "${APP_URL}" || { echo "Missing vars.APP_URL for production" >&2; exit 1; }
+          test -n "${API_URL}" || { echo "Missing vars.API_URL for production" >&2; exit 1; }
+          test -n "${DEPLOY_WEBHOOK_URL}" || { echo "Missing secrets.DEPLOY_WEBHOOK_URL for production" >&2; exit 1; }
+          test -n "${DATABASE_URL}" || { echo "Missing secrets.DATABASE_URL for production" >&2; exit 1; }
+
+      - name: Run pre-deploy database backup (production)
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BACKUP_DIR: ${{ runner.temp }}/teatpilot-backups-production
+          BACKUP_RETENTION_DAYS: '30'
+          BACKUP_PREFIX: teatpilot-production
+        run: bash db/backup/backup.sh
+
+      - name: Upload production backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: db-backup-production-${{ github.run_id }}
+          path: ${{ runner.temp }}/teatpilot-backups-production/*
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Trigger production rollout
+        env:
+          DEPLOY_WEBHOOK_URL: ${{ secrets.DEPLOY_WEBHOOK_URL }}
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
+          IMAGE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          curl -fsS -X POST "${DEPLOY_WEBHOOK_URL}" \
+            -H 'Content-Type: application/json' \
+            -H "Authorization: Bearer ${DEPLOY_TOKEN}" \
+            -d "{\"environment\":\"production\",\"imageTag\":\"${IMAGE_TAG}\",\"commit\":\"${GITHUB_SHA}\"}"
+
+      - name: Run smoke checks against production
+        env:
+          AIDLC_URL_WEB: ${{ vars.APP_URL }}
+          AIDLC_URL_API: ${{ vars.API_URL }}
+        run: bash scripts/smoke.sh

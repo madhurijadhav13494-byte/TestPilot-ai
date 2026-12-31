@@ -1,5 +1,12 @@
 export { HealthController } from './health.controller';
 export { HealthModule } from './health.module';
-export { HealthService } from './health.service';
+export { HealthService, extractWorkflowEnvironments } from './health.service';
 export { checkRedisHealth } from './redis-health.util';
-export type { CacheHealthStatus, HealthResponse, StorageHealthStatus } from './health.types';
+export type {
+  BackupArchiveInfo,
+  BackupHealthStatus,
+  CacheHealthStatus,
+  DeploymentHealthStatus,
+  HealthResponse,
+  StorageHealthStatus,
+} from './health.types';

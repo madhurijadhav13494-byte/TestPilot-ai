@@ -1,8 +1,18 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import {
+  accessSync,
+  constants,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -55,5 +65,72 @@ describe('Test harness setup', () => {
     assert.match(output, /smoke\.spec\.ts/);
     assert.match(output, /renders the application shell on \//);
     assert.match(output, /exposes healthy web and API endpoints/);
+  });
+
+  it('defines deployment workflow with dev, staging, and production environments', () => {
+    const workflowPath = resolve(repoRoot, '.github/workflows/deploy.yml');
+    assert.equal(existsSync(workflowPath), true, `Missing ${workflowPath}`);
+
+    const yaml = readFileSync(workflowPath, 'utf8');
+    for (const envName of ['dev', 'staging', 'production']) {
+      assert.match(
+        yaml,
+        new RegExp(`name:\\s*${envName}\\b`),
+        `deploy.yml must define GitHub environment '${envName}'`,
+      );
+    }
+    assert.match(yaml, /db\/backup\/backup\.sh/, 'deploy.yml must invoke database backup job');
+    assert.match(yaml, /scripts\/smoke\.sh/, 'deploy.yml must run smoke checks after deploy');
+  });
+
+  it('provides executable backup and restore scripts with dry-run and checksum verification', () => {
+    const backupScript = resolve(repoRoot, 'db/backup/backup.sh');
+    const restoreScript = resolve(repoRoot, 'db/backup/restore.sh');
+    assert.equal(existsSync(backupScript), true, `Missing ${backupScript}`);
+    assert.equal(existsSync(restoreScript), true, `Missing ${restoreScript}`);
+
+    accessSync(backupScript, constants.R_OK | constants.X_OK);
+    accessSync(restoreScript, constants.R_OK | constants.X_OK);
+
+    execFileSync('bash', ['-n', backupScript]);
+    execFileSync('bash', ['-n', restoreScript]);
+
+    const tempDir = mkdtempSync(join(tmpdir(), 'teatpilot-backup-test-'));
+    try {
+      const oldBackup = join(tempDir, 'teatpilot-20260101T000000Z.dump');
+      writeFileSync(oldBackup, 'historical-backup-fixture', 'utf8');
+      const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+      utimesSync(oldBackup, thirtyDaysAgo, thirtyDaysAgo);
+
+      const dryRun = execFileSync('bash', [backupScript, '--dry-run'], {
+        env: {
+          ...process.env,
+          DATABASE_URL: 'postgresql://teatpilot:teatpilot@localhost:5432/teatpilot',
+          BACKUP_DIR: tempDir,
+          BACKUP_RETENTION_DAYS: '14',
+          BACKUP_PREFIX: 'teatpilot',
+        },
+        encoding: 'utf8',
+      });
+      assert.match(dryRun, /DRY_RUN:.*eligibleForPrune=1/);
+
+      const missingUrl = spawnSync('bash', [backupScript, '--dry-run'], {
+        env: { ...process.env, DATABASE_URL: '' },
+        encoding: 'utf8',
+      });
+      assert.notEqual(missingUrl.status, 0);
+      assert.match(missingUrl.stderr, /DATABASE_URL is required/);
+
+      const sampleArchive = join(tempDir, 'sample.dump');
+      writeFileSync(sampleArchive, 'actual-payload', 'utf8');
+      writeFileSync(`${sampleArchive}.sha256`, '0000deadbeef  sample.dump\n', 'utf8');
+      const badChecksum = spawnSync('bash', [restoreScript, '--verify-only', sampleArchive], {
+        encoding: 'utf8',
+      });
+      assert.notEqual(badChecksum.status, 0);
+      assert.match(badChecksum.stderr, /checksum mismatch/);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
   });
 });

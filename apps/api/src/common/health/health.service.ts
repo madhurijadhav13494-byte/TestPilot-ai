@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
-import { access, mkdir, unlink, writeFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { constants, existsSync } from 'node:fs';
+import { access, mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { EnvConfig } from '../config/env.schema';
@@ -9,8 +9,81 @@ import { SecretsService } from '../config/secrets';
 import { DatabaseHealthStatus, DatabaseService } from '../database';
 import { MetricsService } from '../monitoring';
 import { RbacService } from '../rbac';
-import type { CacheHealthStatus, HealthResponse, StorageHealthStatus } from './health.types';
+import type {
+  BackupArchiveInfo,
+  BackupHealthStatus,
+  CacheHealthStatus,
+  DeploymentHealthStatus,
+  HealthResponse,
+  StorageHealthStatus,
+} from './health.types';
 import { checkRedisHealth } from './redis-health.util';
+
+const REQUIRED_DEPLOY_ENVIRONMENTS = ['dev', 'staging', 'production'] as const;
+const BACKUP_ARCHIVE_PATTERN = /\.(dump|sql\.gz)$/;
+
+function resolveRepoPath(explicitPath: string | undefined, ...segments: string[]): string {
+  if (explicitPath && explicitPath.trim().length > 0) {
+    return resolve(explicitPath.trim());
+  }
+
+  const candidates = [
+    resolve(process.cwd(), ...segments),
+    resolve(process.cwd(), '..', '..', ...segments),
+    resolve(__dirname, '..', '..', '..', '..', '..', ...segments),
+    resolve(__dirname, '..', '..', '..', '..', ...segments),
+  ];
+
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  return candidates[0];
+}
+
+export function extractWorkflowEnvironments(yamlContent: string): string[] {
+  const environments: string[] = [];
+  const lines = yamlContent.split(/\r?\n/);
+  let inEnvironmentBlock = false;
+  let environmentIndent = 0;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) {
+      continue;
+    }
+
+    const indent = line.search(/\S/);
+    if (inEnvironmentBlock) {
+      if (indent <= environmentIndent) {
+        inEnvironmentBlock = false;
+      } else {
+        const nameMatch = trimmed.match(/^name:\s*['"]?([a-zA-Z0-9_-]+)['"]?\s*$/);
+        if (nameMatch && !environments.includes(nameMatch[1])) {
+          environments.push(nameMatch[1]);
+        }
+        continue;
+      }
+    }
+
+    const inlineMatch = trimmed.match(/^environment:\s*['"]?([a-zA-Z0-9_-]+)['"]?\s*$/);
+    if (inlineMatch) {
+      if (!environments.includes(inlineMatch[1])) {
+        environments.push(inlineMatch[1]);
+      }
+      continue;
+    }
+
+    if (/^environment:\s*$/.test(trimmed)) {
+      inEnvironmentBlock = true;
+      environmentIndent = indent;
+    }
+  }
+
+  return environments;
+}
 
 @Injectable()
 export class HealthService {
@@ -72,11 +145,133 @@ export class HealthService {
     }
   }
 
+  async checkDeployment(): Promise<DeploymentHealthStatus> {
+    const activeEnvironment = this.config.get('NODE_ENV', { infer: true });
+    const configuredPath = this.config.get('DEPLOY_WORKFLOW_PATH', { infer: true });
+    const pipelinePath = resolveRepoPath(configuredPath, '.github', 'workflows', 'deploy.yml');
+    const displayPath = configuredPath ? pipelinePath : '.github/workflows/deploy.yml';
+
+    try {
+      const content = await readFile(pipelinePath, 'utf8');
+      const environments = extractWorkflowEnvironments(content);
+      const missing = REQUIRED_DEPLOY_ENVIRONMENTS.filter((env) => !environments.includes(env));
+      const pipelineConfigured = missing.length === 0;
+
+      const status: DeploymentHealthStatus = {
+        status: pipelineConfigured ? 'ok' : 'error',
+        activeEnvironment,
+        pipelineConfigured,
+        pipelinePath: displayPath,
+        environments,
+        ...(missing.length > 0
+          ? { error: `Deployment workflow missing environments: ${missing.join(', ')}` }
+          : {}),
+      };
+      this.metrics.recordDependencyCheck('deployment', status.status, 0, status.error);
+      return status;
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      const status: DeploymentHealthStatus = {
+        status: 'error',
+        activeEnvironment,
+        pipelineConfigured: false,
+        pipelinePath: displayPath,
+        environments: [],
+        error,
+      };
+      this.metrics.recordDependencyCheck('deployment', 'error', 0, error);
+      return status;
+    }
+  }
+
+  async checkBackup(): Promise<BackupHealthStatus> {
+    const startedAt = Date.now();
+    const rawBackupDir = this.config.get('BACKUP_DIR', { infer: true }) ?? './backups';
+    const retentionDays = this.config.get('BACKUP_RETENTION_DAYS', { infer: true }) ?? 14;
+    const configuredScript = this.config.get('BACKUP_SCRIPT_PATH', { infer: true });
+    const scriptPath = resolveRepoPath(configuredScript, 'db', 'backup', 'backup.sh');
+    const displayScriptPath = configuredScript ? scriptPath : 'db/backup/backup.sh';
+    const backupDir = resolve(rawBackupDir);
+    const probePath = resolve(backupDir, `.backup-probe-${randomUUID()}`);
+
+    let scriptAvailable = false;
+    let backupDirWritable = false;
+    let backupCount = 0;
+    let latestBackup: BackupArchiveInfo | null = null;
+    const errors: string[] = [];
+
+    try {
+      await access(scriptPath, constants.R_OK | constants.X_OK);
+      scriptAvailable = true;
+    } catch (err) {
+      errors.push(
+        `Backup script unavailable (${displayScriptPath}): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
+    try {
+      await mkdir(backupDir, { recursive: true });
+      await access(backupDir, constants.R_OK | constants.W_OK);
+      await writeFile(probePath, 'ok', 'utf8');
+      await unlink(probePath);
+      backupDirWritable = true;
+
+      const entries = await readdir(backupDir, { withFileTypes: true });
+      const archives = entries.filter(
+        (entry) => entry.isFile() && BACKUP_ARCHIVE_PATTERN.test(entry.name),
+      );
+      backupCount = archives.length;
+
+      if (archives.length > 0) {
+        const stats = await Promise.all(
+          archives.map(async (entry) => {
+            const fileStats = await stat(join(backupDir, entry.name));
+            return {
+              file: entry.name,
+              sizeBytes: fileStats.size,
+              mtimeMs: fileStats.mtimeMs,
+              createdAt: fileStats.mtime.toISOString(),
+            };
+          }),
+        );
+        stats.sort((a, b) => b.mtimeMs - a.mtimeMs || b.file.localeCompare(a.file));
+        const newest = stats[0];
+        latestBackup = {
+          file: newest.file,
+          sizeBytes: newest.sizeBytes,
+          createdAt: newest.createdAt,
+        };
+      }
+    } catch (err) {
+      errors.push(
+        `Backup directory unavailable (${backupDir}): ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+
+    const ok = scriptAvailable && backupDirWritable;
+    const status: BackupHealthStatus = {
+      status: ok ? 'ok' : 'error',
+      scriptAvailable,
+      scriptPath: displayScriptPath,
+      backupDir,
+      backupDirWritable,
+      retentionDays,
+      backupCount,
+      latestBackup,
+      latencyMs: Date.now() - startedAt,
+      ...(errors.length > 0 ? { error: errors.join('; ') } : {}),
+    };
+    this.metrics.recordDependencyCheck('backup', status.status, status.latencyMs, status.error);
+    return status;
+  }
+
   async getHealth(): Promise<HealthResponse> {
-    const [database, cache, storage] = await Promise.all([
+    const [database, cache, storage, deployment, backup] = await Promise.all([
       this.checkDatabase(),
       this.checkCache(),
       this.checkStorage(),
+      this.checkDeployment(),
+      this.checkBackup(),
     ]);
 
     const secretsStatus = this.secrets.getStatus();
@@ -85,6 +280,8 @@ export class HealthService {
       database.status === 'ok' &&
       cache.status === 'ok' &&
       storage.status === 'ok' &&
+      deployment.status === 'ok' &&
+      backup.status === 'ok' &&
       secretsStatus.status === 'ok';
 
     return {
@@ -96,6 +293,8 @@ export class HealthService {
       database,
       cache,
       storage,
+      deployment,
+      backup,
       rbac: this.rbac.getStatus(),
       monitoring,
       secrets: {

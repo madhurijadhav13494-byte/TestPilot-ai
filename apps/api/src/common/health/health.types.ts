@@ -21,6 +21,34 @@ export interface StorageHealthStatus {
   error?: string;
 }
 
+export interface DeploymentHealthStatus {
+  status: 'ok' | 'error';
+  activeEnvironment: EnvConfig['NODE_ENV'];
+  pipelineConfigured: boolean;
+  pipelinePath: string;
+  environments: string[];
+  error?: string;
+}
+
+export interface BackupArchiveInfo {
+  file: string;
+  sizeBytes: number;
+  createdAt: string;
+}
+
+export interface BackupHealthStatus {
+  status: 'ok' | 'error';
+  scriptAvailable: boolean;
+  scriptPath: string;
+  backupDir: string;
+  backupDirWritable: boolean;
+  retentionDays: number;
+  backupCount: number;
+  latestBackup: BackupArchiveInfo | null;
+  latencyMs: number;
+  error?: string;
+}
+
 export interface HealthResponse {
   status: 'ok' | 'error';
   service: 'api';
@@ -30,7 +58,12 @@ export interface HealthResponse {
   database: DatabaseHealthStatus;
   cache: CacheHealthStatus;
   storage: StorageHealthStatus;
+  deployment: DeploymentHealthStatus;
+  backup: BackupHealthStatus;
   rbac: RbacStatusPayload;
   monitoring: MonitoringSummaryPayload;
-  secrets: Pick<SecretsStatusPayload, 'status' | 'source' | 'loadedCount' | 'requiredCount' | 'missingRequired'>;
+  secrets: Pick<
+    SecretsStatusPayload,
+    'status' | 'source' | 'loadedCount' | 'requiredCount' | 'missingRequired'
+  >;
 }

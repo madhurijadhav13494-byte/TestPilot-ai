@@ -25,13 +25,25 @@ test.describe('TesyPilot AI platform smoke', () => {
     await expect(page.getByTestId('migrations-table')).toHaveText('schema_migrations');
     await expect(page.getByTestId('migrations-status')).toHaveText('Up to date');
     await expect(page.getByTestId('rbac-status')).toHaveText('Enforced');
-    await expect(page.getByTestId('rbac-roles')).toHaveText('Admin, Developer, QA Engineer, Viewer');
+    await expect(page.getByTestId('rbac-roles')).toHaveText(
+      'Admin, Developer, QA Engineer, Viewer',
+    );
     await expect(page.getByTestId('rbac-org-header')).toHaveText('x-organization-id');
     await expect(page.getByTestId('rbac-isolation')).toHaveText('Enabled');
     await expect(page.getByTestId('cache-status')).toHaveText('Connected');
     await expect(page.getByTestId('cache-response')).toHaveText('PONG');
     await expect(page.getByTestId('storage-status')).toHaveText('Writable');
     await expect(page.getByTestId('storage-writable')).toHaveText('Yes');
+    await expect(page.getByTestId('deployment-status')).toHaveText('Configured');
+    await expect(page.getByTestId('deployment-environments')).toHaveText(
+      'dev, staging, production',
+    );
+    await expect(page.getByTestId('deployment-pipeline-file')).toHaveText(
+      '.github/workflows/deploy.yml',
+    );
+    await expect(page.getByTestId('backup-status')).toHaveText('Ready');
+    await expect(page.getByTestId('backup-script-status')).toHaveText('Available');
+    await expect(page.getByTestId('backup-dir-status')).toHaveText('Writable');
     await expect(page.getByTestId('monitoring-status')).toHaveText('Healthy');
   });
 
@@ -194,6 +206,18 @@ test.describe('TesyPilot AI platform smoke', () => {
         type: 'filesystem',
         writable: true,
       },
+      deployment: {
+        status: 'ok',
+        pipelineConfigured: true,
+        pipelinePath: '.github/workflows/deploy.yml',
+        environments: ['dev', 'staging', 'production'],
+      },
+      backup: {
+        status: 'ok',
+        scriptAvailable: true,
+        scriptPath: 'db/backup/backup.sh',
+        backupDirWritable: true,
+      },
       rbac: {
         status: 'ok',
         roles: ['admin', 'developer', 'qa_engineer', 'viewer'],
@@ -234,6 +258,28 @@ test.describe('TesyPilot AI platform smoke', () => {
       writable: true,
     });
 
+    const deploymentHealthUrl = apiBaseUrl
+      ? `${apiBaseUrl}/api/v1/health/deployment`
+      : '/api/v1/health/deployment';
+    const deploymentHealthResponse = await request.get(deploymentHealthUrl);
+    expect(deploymentHealthResponse.ok()).toBe(true);
+    expect(await deploymentHealthResponse.json()).toMatchObject({
+      status: 'ok',
+      pipelineConfigured: true,
+      environments: ['dev', 'staging', 'production'],
+    });
+
+    const backupHealthUrl = apiBaseUrl
+      ? `${apiBaseUrl}/api/v1/health/backup`
+      : '/api/v1/health/backup';
+    const backupHealthResponse = await request.get(backupHealthUrl);
+    expect(backupHealthResponse.ok()).toBe(true);
+    expect(await backupHealthResponse.json()).toMatchObject({
+      status: 'ok',
+      scriptAvailable: true,
+      backupDirWritable: true,
+    });
+
     const metricsUrl = apiBaseUrl ? `${apiBaseUrl}/api/v1/metrics` : '/api/v1/metrics';
     const metricsResponse = await request.get(metricsUrl);
     expect(metricsResponse.ok()).toBe(true);
@@ -254,9 +300,7 @@ test.describe('TesyPilot AI platform smoke', () => {
     expect(typeof notFoundBody.requestId).toBe('string');
     expect(typeof notFoundBody.timestamp).toBe('string');
 
-    const rbacRolesUrl = apiBaseUrl
-      ? `${apiBaseUrl}/api/v1/rbac/roles`
-      : '/api/v1/rbac/roles';
+    const rbacRolesUrl = apiBaseUrl ? `${apiBaseUrl}/api/v1/rbac/roles` : '/api/v1/rbac/roles';
     const rbacRolesResponse = await request.get(rbacRolesUrl);
     expect(rbacRolesResponse.ok()).toBe(true);
     expect(await rbacRolesResponse.json()).toMatchObject({
