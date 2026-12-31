@@ -266,6 +266,29 @@ test.describe('TesyPilot AI platform smoke', () => {
     await expect(page.getByTestId('issues-kind-filter')).toBeVisible();
     await expect(page.getByTestId('issues-file-filter')).toBeVisible();
     await expect(page.getByTestId('run-failure-analysis-button')).toBeVisible();
+
+    // Navigate to E2E Testing from sidebar, run browser scenarios, and verify artifacts
+    await page.getByTestId('sidebar-link-e2e-testing').click();
+    await expect(page).toHaveURL(/\/e2e-testing$/);
+    await expect(page.getByTestId('module-page-e2e-testing')).toBeVisible();
+    await page.getByTestId('run-e2e-tests-button').click();
+    await expect(page.getByTestId('e2e-report-card')).toBeVisible();
+    await expect(page.getByTestId('e2e-browser-matrix')).toBeVisible();
+    await expect(page.getByTestId('e2e-artifacts-panel')).toBeVisible();
+
+    // Navigate to Coverage from sidebar and verify controls/scorecard workspace
+    await page.getByTestId('sidebar-link-coverage').click();
+    await expect(page).toHaveURL(/\/coverage$/);
+    await expect(page.getByTestId('module-page-coverage')).toBeVisible();
+    await expect(page.getByTestId('coverage-controls-card')).toBeVisible();
+    await expect(page.getByTestId('submit-coverage-button')).toBeVisible();
+
+    // Navigate to Test Repair from sidebar and verify diagnosis/approve controls
+    await page.getByTestId('sidebar-link-test-repair').click();
+    await expect(page).toHaveURL(/\/test-repair$/);
+    await expect(page.getByTestId('module-page-test-repair')).toBeVisible();
+    await expect(page.getByTestId('repair-controls-card')).toBeVisible();
+    await expect(page.getByTestId('diagnose-failure-button')).toBeVisible();
   });
 
   test('toggles light and dark theme and persists across reloads', async ({ page }) => {

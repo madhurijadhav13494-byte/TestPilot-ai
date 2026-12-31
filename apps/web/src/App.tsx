@@ -2,11 +2,14 @@ import { useCallback, useEffect, useState } from 'react';
 import { AnalysisPage, KnowledgeGraphPage } from './pages/analysis';
 import { ApiTestsPage } from './pages/api-tests';
 import { AuthPage, getCurrentSession, logoutUser, type AuthUser } from './pages/auth';
+import { CoveragePage } from './pages/coverage';
+import { E2ETestingPage } from './pages/e2e';
 import { ExecutionsPage } from './pages/executions';
 import { GenerationPage } from './pages/generation';
 import { IssuesPage } from './pages/issues';
 import { OrganizationsPage, OrgMembersPage } from './pages/orgs';
 import { RegressionPage } from './pages/regression';
+import { RepairPage } from './pages/repair';
 import { RepositoriesPage, RepositoryEventsPage } from './pages/repos';
 import { applyThemeTokens, type ThemeMode } from './theme/tokens';
 
@@ -1300,6 +1303,48 @@ export function App() {
             />
           ) : route === '/api-testing' ? (
             <ApiTestsPage
+              currentUser={currentUser}
+              sessionLoading={sessionLoading}
+              onNavigateLogin={() => {
+                setAuthNotice(null);
+                navigate('/login');
+              }}
+              onNavigateRegister={() => {
+                setAuthNotice(null);
+                navigate('/register');
+              }}
+              onNavigateHome={() => navigate('/')}
+            />
+          ) : route === '/e2e-testing' ? (
+            <E2ETestingPage
+              currentUser={currentUser}
+              sessionLoading={sessionLoading}
+              onNavigateLogin={() => {
+                setAuthNotice(null);
+                navigate('/login');
+              }}
+              onNavigateRegister={() => {
+                setAuthNotice(null);
+                navigate('/register');
+              }}
+              onNavigateHome={() => navigate('/')}
+            />
+          ) : route === '/coverage' ? (
+            <CoveragePage
+              currentUser={currentUser}
+              sessionLoading={sessionLoading}
+              onNavigateLogin={() => {
+                setAuthNotice(null);
+                navigate('/login');
+              }}
+              onNavigateRegister={() => {
+                setAuthNotice(null);
+                navigate('/register');
+              }}
+              onNavigateHome={() => navigate('/')}
+            />
+          ) : route === '/test-repair' ? (
+            <RepairPage
               currentUser={currentUser}
               sessionLoading={sessionLoading}
               onNavigateLogin={() => {

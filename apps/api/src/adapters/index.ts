@@ -6,6 +6,7 @@ import { PYTHON_ADAPTERS } from './python';
 import { testngAdapter } from './testng.adapter';
 
 export * from './adapter.types';
+export * from './coverage';
 export * from './python';
 export * from './javascript';
 export { parsePlaywrightOutput, playwrightAdapter } from './playwright.adapter';

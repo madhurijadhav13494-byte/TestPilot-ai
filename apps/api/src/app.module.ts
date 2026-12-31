@@ -3,6 +3,7 @@ import { APP_FILTER, APP_PIPE } from '@nestjs/core';
 import { AnalysisModule } from './analysis';
 import { ApiTestsModule } from './apitests';
 import { AuthModule } from './auth';
+import { BrowserModule } from './browser';
 import { AppConfigModule } from './common/config';
 import { DatabaseModule } from './common/database';
 import { AppValidationPipe, GlobalExceptionFilter } from './common/filters';
@@ -10,6 +11,7 @@ import { HealthModule } from './common/health';
 import { LoggingModule } from './common/logging';
 import { MonitoringModule } from './common/monitoring';
 import { RbacModule } from './common/rbac';
+import { CoverageModule } from './coverage';
 import { ExecutionModule } from './execution';
 import { WorkerOrchestratorModule } from './execution/orchestrator';
 import { GenerationModule } from './generation';
@@ -17,7 +19,7 @@ import { GithubIntegrationModule } from './github';
 import { IssuesModule } from './issues';
 import { OrganizationsModule } from './organizations';
 import { RegressionModule } from './regression';
-import { RepairApprovalModule } from './repair';
+import { RepairApprovalModule, RepairModule } from './repair';
 
 @Module({
   imports: [
@@ -36,7 +38,10 @@ import { RepairApprovalModule } from './repair';
     RegressionModule,
     IssuesModule,
     ApiTestsModule,
+    BrowserModule,
+    CoverageModule,
     RepairApprovalModule,
+    RepairModule,
     HealthModule,
   ],
   providers: [

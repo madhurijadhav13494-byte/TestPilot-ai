@@ -1010,6 +1010,107 @@ if [[ "${foreign_gen_code}" != "404" ]]; then
   exit 1
 fi
 
+# TEA-18: Browser E2E runs (T094-T097), Coverage (T099-T102), and Repair Assistant (T104-T106)
+e2e_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"routes":["/","/login","/dashboard"],"browsers":["chromium","firefox"],"viewports":["desktop","mobile"]}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/e2e-tests")"
+e2e_code="$(echo "${e2e_resp}" | tail -n 1)"
+e2e_body="$(echo "${e2e_resp}" | sed '$d')"
+if [[ "${e2e_code}" != "201" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 201 from e2e-tests, got ${e2e_code}: ${e2e_body}" >&2
+  exit 1
+fi
+e2e_run_id="$(echo "${e2e_body}" | sed -n 's/.*"runId":"\([^"]*\)".*/\1/p' | head -n 1)"
+e2e_get_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/e2e-runs/${e2e_run_id}")"
+if [[ "${e2e_get_code}" != "200" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 200 getting e2e run ${e2e_run_id}, got ${e2e_get_code}" >&2
+  exit 1
+fi
+foreign_e2e_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/e2e-runs/${e2e_run_id}")"
+if [[ "${foreign_e2e_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider e2e run access, got ${foreign_e2e_code}" >&2
+  exit 1
+fi
+
+cov_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"format":"coverage-py","commitSha":"smoke-sha-1","payload":"{\"files\":{\"src/app.py\":{\"executed_lines\":[1,2,3,4],\"missing_lines\":[5]}}}"}' \
+  "${WEB_URL%/}/api/v1/executions/${exec_id}/coverage")"
+cov_code="$(echo "${cov_resp}" | tail -n 1)"
+cov_body="$(echo "${cov_resp}" | sed '$d')"
+if [[ "${cov_code}" != "201" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 201 from coverage ingest, got ${cov_code}: ${cov_body}" >&2
+  exit 1
+fi
+echo "${cov_body}" | grep -q '"coverageIsSoleMeasure":false' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: coverage scorecard missing coverageIsSoleMeasure:false: ${cov_body}" >&2
+  exit 1
+}
+cov_get_resp="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/coverage")"
+echo "${cov_get_resp}" | grep -q '"trends"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: repository coverage missing trends: ${cov_get_resp}" >&2
+  exit 1
+}
+foreign_cov_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/coverage")"
+if [[ "${foreign_cov_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider coverage access, got ${foreign_cov_code}" >&2
+  exit 1
+fi
+
+repair_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{}' \
+  "${WEB_URL%/}/api/v1/executions/${exec_id}/failed-tests/0/repair")"
+repair_code="$(echo "${repair_resp}" | tail -n 1)"
+repair_body="$(echo "${repair_resp}" | sed '$d')"
+if [[ "${repair_code}" != "201" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 201 from repair creation, got ${repair_code}: ${repair_body}" >&2
+  exit 1
+fi
+repair_id="$(echo "${repair_body}" | sed -n 's/.*"repairId":"\([^"]*\)".*/\1/p' | head -n 1)"
+echo "${repair_body}" | grep -q '"autoMerge":false' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: repair proposal missing autoMerge:false: ${repair_body}" >&2
+  exit 1
+}
+repair_get_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/repairs/${repair_id}")"
+if [[ "${repair_get_code}" != "200" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 200 getting repair ${repair_id}, got ${repair_get_code}" >&2
+  exit 1
+fi
+repair_approve_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"note":"smoke approve"}' \
+  "${WEB_URL%/}/api/v1/repairs/${repair_id}/approve")"
+repair_approve_code="$(echo "${repair_approve_resp}" | tail -n 1)"
+if [[ "${repair_approve_code}" != "200" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 200 approving repair ${repair_id}, got ${repair_approve_code}" >&2
+  exit 1
+fi
+foreign_repair_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/repairs/${repair_id}")"
+if [[ "${foreign_repair_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider repair access, got ${foreign_repair_code}" >&2
+  exit 1
+fi
+
 # TEA-12: Impact analysis API (T046) against real analyzed repository data + cross-org isolation
 impact_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
   -X POST -H 'Content-Type: application/json' \

@@ -19,6 +19,9 @@ __pycache__/
 test-results/
 playwright-report/
 coverage/
+!apps/api/src/adapters/coverage/
+!apps/api/src/coverage/
+!apps/web/src/pages/coverage/
 .next/
 .next-build-lock/
 .angular/
