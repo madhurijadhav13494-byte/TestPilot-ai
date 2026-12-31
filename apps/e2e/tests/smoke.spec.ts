@@ -171,8 +171,32 @@ test.describe('TesyPilot AI platform smoke', () => {
     await expect(page.getByTestId('created-invite-token')).toBeVisible();
 
     await page.getByTestId('subscription-plan-select').selectOption('startup');
+    await page.getByTestId('subscription-status-select').selectOption('past_due');
     await page.getByTestId('subscription-save').click();
     await expect(page.getByTestId('subscription-plan')).toContainText('startup');
+    await expect(page.getByTestId('subscription-plan')).toContainText('past_due');
+
+    // Navigate to Repositories from sidebar, link GitHub installation, connect repo, and inspect events
+    await page.getByTestId('sidebar-link-repositories').click();
+    await expect(page).toHaveURL(/\/repositories$/);
+    await expect(page.getByTestId('github-install-card')).toBeVisible();
+
+    await page.getByTestId('install-id-input').fill(`inst-${Date.now()}`);
+    await page.getByTestId('install-login-input').fill('e2e-org');
+    await page.getByTestId('register-install-submit').click();
+    await expect(page.getByTestId('installations-list')).toContainText('e2e-org');
+
+    const repoSlug = `e2e-org/repo-${Date.now()}`;
+    await page.getByTestId('repo-full-name-input').fill(repoSlug);
+    await page.getByTestId('repo-branches-input').fill('main, develop');
+    await page.getByTestId('connect-repo-submit').click();
+    await expect(page.getByTestId('repositories-list')).toContainText(repoSlug);
+
+    await page.getByTestId('repositories-list').getByRole('button', { name: 'View Events' }).first().click();
+    await expect(page).toHaveURL(/\/repositories\/[^/]+\/events$/);
+    await expect(page.getByTestId('repo-events-page')).toBeVisible();
+    await expect(page.getByTestId('events-type-filter')).toBeVisible();
+    await expect(page.getByTestId('repo-events-empty')).toBeVisible();
   });
 
   test('toggles light and dark theme and persists across reloads', async ({ page }) => {

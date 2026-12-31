@@ -17,6 +17,7 @@ import {
   type OrganizationSummary,
   type SubscriptionPlan,
   type SubscriptionResponse,
+  type SubscriptionStatus,
 } from '../orgsApi';
 
 export interface OrgMembersPageProps {
@@ -62,6 +63,7 @@ export function OrgMembersPage({
   const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [selectedPlan, setSelectedPlan] = useState<SubscriptionPlan>('free');
+  const [selectedSubStatus, setSelectedSubStatus] = useState<SubscriptionStatus>('active');
   const [isUpdatingPlan, setIsUpdatingPlan] = useState(false);
 
   const loadAll = useCallback(
@@ -80,6 +82,7 @@ export function OrgMembersPage({
         setInvitations(invitesData);
         setSubscription(subData);
         setSelectedPlan(subData.plan);
+        setSelectedSubStatus(subData.status);
       } catch (err: unknown) {
         if (err instanceof DOMException && err.name === 'AbortError') {
           return;
@@ -192,10 +195,14 @@ export function OrgMembersPage({
     setError(null);
     setNotice(null);
     try {
-      const updated = await updateSubscription(orgId, { plan: selectedPlan });
+      const updated = await updateSubscription(orgId, {
+        plan: selectedPlan,
+        status: selectedSubStatus,
+      });
       setSubscription(updated);
+      setSelectedSubStatus(updated.status);
       setOrg((prev) => (prev ? { ...prev, plan: updated.plan } : prev));
-      setNotice(`Subscription plan updated to ${updated.plan}.`);
+      setNotice(`Subscription plan updated to ${updated.plan} (${updated.status}).`);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unable to update subscription plan.');
     } finally {
@@ -494,6 +501,20 @@ export function OrgMembersPage({
                             : `($${plan.monthlyPriceUsd}/mo)`}
                         </option>
                       ))}
+                    </select>
+                    <select
+                      className="auth-input role-select"
+                      aria-label="Subscription status"
+                      value={selectedSubStatus}
+                      disabled={isUpdatingPlan}
+                      data-testid="subscription-status-select"
+                      onChange={(event) =>
+                        setSelectedSubStatus(event.target.value as SubscriptionStatus)
+                      }
+                    >
+                      <option value="active">Active</option>
+                      <option value="past_due">Past Due</option>
+                      <option value="cancelled">Canceled</option>
                     </select>
                     <button
                       type="submit"

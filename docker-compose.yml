@@ -43,6 +43,11 @@ services:
       DATABASE_MIGRATIONS_DIR: /app/db/migrations
       REDIS_URL: redis://redis:6379
       SESSION_SECRET: ${SESSION_SECRET:-local-dev-session-secret-change-in-production-0001}
+      GITHUB_APP_SLUG: ${GITHUB_APP_SLUG:-}
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-local-dev-github-webhook-secret-change-in-production}
       WORKER_TIMEOUT_MS: ${WORKER_TIMEOUT_MS:-300000}
       WORKER_MEMORY_MB: ${WORKER_MEMORY_MB:-512}
       ARTIFACTS_DIR: ${ARTIFACTS_DIR:-/tmp/teatpilot-artifacts}

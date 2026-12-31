@@ -9,6 +9,7 @@ import { LoggingModule } from './common/logging';
 import { MonitoringModule } from './common/monitoring';
 import { RbacModule } from './common/rbac';
 import { WorkerOrchestratorModule } from './execution/orchestrator';
+import { GithubIntegrationModule } from './github';
 import { OrganizationsModule } from './organizations';
 
 @Module({
@@ -20,6 +21,7 @@ import { OrganizationsModule } from './organizations';
     AuthModule,
     RbacModule,
     OrganizationsModule,
+    GithubIntegrationModule,
     WorkerOrchestratorModule,
     HealthModule,
   ],

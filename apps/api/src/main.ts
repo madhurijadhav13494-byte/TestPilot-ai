@@ -7,7 +7,7 @@ import { createRequestContextMiddleware, StructuredLoggerService } from './commo
 import { MetricsService } from './common/monitoring';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  const app = await NestFactory.create(AppModule, { bufferLogs: true, rawBody: true });
   const logger = app.get(StructuredLoggerService);
   const metrics = app.get(MetricsService);
   const config = app.get(ConfigService<EnvConfig, true>);

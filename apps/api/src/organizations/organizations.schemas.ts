@@ -102,7 +102,10 @@ export const updateSubscriptionSchema = z.object({
   plan: z.enum(SUBSCRIPTION_PLANS, {
     message: 'Plan must be one of: free, startup, agency, enterprise',
   }),
-  status: z.enum(SUBSCRIPTION_STATUSES).default('active'),
+  status: z.preprocess(
+    (value) => (value === 'canceled' ? 'cancelled' : value),
+    z.enum(SUBSCRIPTION_STATUSES).default('active'),
+  ),
   billingEmail: z.string().trim().toLowerCase().email('Valid billing email required').optional(),
   billingContactName: z.string().trim().min(1).max(120).optional(),
 });

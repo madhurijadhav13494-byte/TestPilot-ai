@@ -54,6 +54,8 @@ export const envSchema = z.object({
   SESSION_SECRET: z.string().min(32, 'SESSION_SECRET must be at least 32 characters long'),
   GITHUB_CLIENT_ID: optionalNonEmptyString,
   GITHUB_CLIENT_SECRET: optionalNonEmptyString,
+  GITHUB_APP_ID: optionalNonEmptyString,
+  GITHUB_APP_SLUG: optionalNonEmptyString,
   GITHUB_WEBHOOK_SECRET: optionalNonEmptyString,
   LLM_PROVIDER: z.preprocess(
     (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),

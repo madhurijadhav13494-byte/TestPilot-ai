@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AuthPage, getCurrentSession, logoutUser, type AuthUser } from './pages/auth';
 import { OrganizationsPage, OrgMembersPage } from './pages/orgs';
+import { RepositoriesPage, RepositoryEventsPage } from './pages/repos';
 import { applyThemeTokens, type ThemeMode } from './theme/tokens';
 
 export type Theme = ThemeMode;
@@ -27,7 +28,8 @@ export type RoutePath =
   | '/login'
   | '/register'
   | ModuleRoutePath
-  | `/organizations/${string}/members`;
+  | `/organizations/${string}/members`
+  | `/repositories/${string}/events`;
 
 type SidebarSection = 'Platform' | 'Workspace' | 'Testing & AI' | 'Quality & Insights';
 
@@ -323,6 +325,9 @@ function normalizeRoute(pathname: string): RoutePath {
   if (/^\/organizations\/[^/]+\/members$/.test(clean)) {
     return clean as `/organizations/${string}/members`;
   }
+  if (/^\/repositories\/[^/]+\/events$/.test(clean)) {
+    return clean as `/repositories/${string}/events`;
+  }
   if (MODULE_BY_PATH.has(clean)) {
     return clean as ModuleRoutePath;
   }
@@ -331,6 +336,11 @@ function normalizeRoute(pathname: string): RoutePath {
 
 function extractOrgMembersId(route: RoutePath): string | null {
   const match = route.match(/^\/organizations\/([^/]+)\/members$/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+function extractRepoEventsId(route: RoutePath): string | null {
+  const match = route.match(/^\/repositories\/([^/]+)\/events$/);
   return match ? decodeURIComponent(match[1]) : null;
 }
 
@@ -959,6 +969,7 @@ export function App() {
   const migrationSummary = getMigrationSummary(dbState, db);
   const activeModule = MODULE_BY_PATH.get(route) ?? null;
   const activeOrgMembersId = extractOrgMembersId(route);
+  const activeRepoEventsId = extractRepoEventsId(route);
 
   return (
     <div className="app-shell" data-testid="app-shell" data-theme={theme}>
@@ -1196,6 +1207,31 @@ export function App() {
                 navigate(`/organizations/${encodeURIComponent(orgId)}/members`)
               }
               onUserUpdated={() => void fetchSession()}
+            />
+          ) : activeRepoEventsId ? (
+            <RepositoryEventsPage
+              repositoryId={activeRepoEventsId}
+              currentUser={currentUser}
+              onBack={() => navigate('/repositories')}
+              onNavigateLogin={() => navigate('/login')}
+            />
+          ) : route === '/repositories' ? (
+            <RepositoriesPage
+              currentUser={currentUser}
+              sessionLoading={sessionLoading}
+              onNavigateLogin={() => {
+                setAuthNotice(null);
+                navigate('/login');
+              }}
+              onNavigateRegister={() => {
+                setAuthNotice(null);
+                navigate('/register');
+              }}
+              onNavigateHome={() => navigate('/')}
+              onNavigateOrganizations={() => navigate('/organizations')}
+              onOpenRepoEvents={(repositoryId) =>
+                navigate(`/repositories/${encodeURIComponent(repositoryId)}/events`)
+              }
             />
           ) : activeModule ? (
             <ModulePlaceholderPage module={activeModule} onNavigateHome={() => navigate('/')} />

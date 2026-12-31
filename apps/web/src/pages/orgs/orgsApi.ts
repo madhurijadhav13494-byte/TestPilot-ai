@@ -298,7 +298,7 @@ export async function getSubscription(
 
 export async function updateSubscription(
   orgId: string,
-  input: { plan: SubscriptionPlan; billingEmail?: string },
+  input: { plan: SubscriptionPlan; status?: SubscriptionStatus | 'canceled'; billingEmail?: string },
 ): Promise<SubscriptionResponse> {
   const res = await fetch(`/api/v1/orgs/${encodeURIComponent(orgId)}/subscription`, {
     method: 'POST',

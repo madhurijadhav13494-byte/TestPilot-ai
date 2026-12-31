@@ -207,6 +207,10 @@ echo "${db_body}" | grep -q '0002_subscriptions_and_execution.sql' || {
   echo "FAIL: subscriptions and execution migration not applied: ${db_body}" >&2
   exit 1
 }
+echo "${db_body}" | grep -q '0003_github_installations_repos_events.sql' || {
+  echo "FAIL: github installations, repositories, and events migration not applied: ${db_body}" >&2
+  exit 1
+}
 
 echo "Checking web health at ${WEB_URL}/health..."
 web_health="$(curl -fsS --max-time 10 "${WEB_URL%/}/health")"
@@ -452,10 +456,10 @@ if [[ "${non_admin_sub_code}" != "403" ]]; then
   exit 1
 fi
 
-# Admin updates subscription plan
+# Admin updates subscription plan and status (including canceled alias normalization)
 sub_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
   -H 'Content-Type: application/json' \
-  -d '{"plan":"startup"}' \
+  -d '{"plan":"startup","status":"past_due"}' \
   "${WEB_URL%/}/api/v1/orgs/${org_id}/subscription")"
 sub_code="$(echo "${sub_resp}" | tail -n 1)"
 sub_body="$(echo "${sub_resp}" | sed '$d')"
@@ -469,6 +473,150 @@ echo "${sub_body}" | grep -q '"plan":"startup"' || {
   echo "FAIL: subscription update response missing startup plan: ${sub_body}" >&2
   exit 1
 }
+echo "${sub_body}" | grep -q '"status":"past_due"' || {
+  rm -f "${COOKIE_JAR_2}"
+  echo "FAIL: subscription update response missing past_due status: ${sub_body}" >&2
+  exit 1
+}
+
+# GitHub App installation flow, repository selection, signed webhooks, idempotency & cross-org isolation
+unauth_install_code="$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/installations/github")"
+if [[ "${unauth_install_code}" != "401" ]]; then
+  rm -f "${COOKIE_JAR_2}"
+  echo "FAIL: expected 401 from unauthenticated /api/v1/installations/github, got ${unauth_install_code}" >&2
+  exit 1
+fi
+
+install_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  "${WEB_URL%/}/api/v1/installations/github?orgId=${org_id}")"
+install_code="$(echo "${install_resp}" | tail -n 1)"
+install_body="$(echo "${install_resp}" | sed '$d')"
+if [[ "${install_code}" != "200" ]]; then
+  rm -f "${COOKIE_JAR_2}"
+  echo "FAIL: expected 200 from /api/v1/installations/github, got ${install_code}: ${install_body}" >&2
+  exit 1
+fi
+echo "${install_body}" | grep -q '"mode":"' || {
+  rm -f "${COOKIE_JAR_2}"
+  echo "FAIL: installations response missing mode field: ${install_body}" >&2
+  exit 1
+}
+
+# Second user (before accepting invite? no, already accepted as qa_engineer above - create a third user for strict foreign isolation on repos/events!)
+COOKIE_JAR_3="$(mktemp)"
+smoke_email_3="smoke-outsider-${smoke_nonce}@example.com"
+register_3_code="$(curl -sS --max-time 10 -c "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  -H 'Content-Type: application/json' \
+  -d "{\"email\":\"${smoke_email_3}\",\"password\":\"${smoke_pass}\",\"name\":\"Smoke Outsider\"}" \
+  "${WEB_URL%/}/api/v1/auth/register")"
+if [[ "${register_3_code}" != "201" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 201 registering outsider smoke user, got ${register_3_code}" >&2
+  exit 1
+fi
+
+repo_full_name="smoke-org-${smoke_nonce}/sample-app"
+repo_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -H 'Content-Type: application/json' \
+  -d "{\"fullName\":\"${repo_full_name}\",\"defaultBranch\":\"main\",\"selectedBranches\":[\"main\",\"develop\"]}" \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/repositories")"
+repo_code="$(echo "${repo_resp}" | tail -n 1)"
+repo_body="$(echo "${repo_resp}" | sed '$d')"
+if [[ "${repo_code}" != "201" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 201 connecting repository, got ${repo_code}: ${repo_body}" >&2
+  exit 1
+fi
+repo_id="$(echo "${repo_body}" | sed -n 's/.*"repositoryId":"\([^"]*\)".*/\1/p' | head -n 1)"
+if [[ -z "${repo_id}" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: connect repository response missing repositoryId: ${repo_body}" >&2
+  exit 1
+fi
+
+# Outsider gets 404 on foreign org's repositories
+foreign_repo_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/repositories")"
+if [[ "${foreign_repo_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider org repositories access, got ${foreign_repo_code}" >&2
+  exit 1
+fi
+
+# Signed webhook check (401 on invalid signature, 200 processed, 200 duplicate on replay)
+webhook_secret="${GITHUB_WEBHOOK_SECRET:-local-dev-github-webhook-secret-change-in-production}"
+webhook_delivery_id="smoke-delivery-${smoke_nonce}"
+webhook_payload="{\"ref\":\"refs/heads/main\",\"after\":\"abc1234def5678\",\"repository\":{\"full_name\":\"${repo_full_name}\"},\"pusher\":{\"name\":\"smoke\"},\"head_commit\":{\"id\":\"abc1234def5678\",\"message\":\"smoke push commit\",\"author\":{\"name\":\"Smoke\"},\"added\":[\"src/smoke.ts\"],\"modified\":[],\"removed\":[]},\"commits\":[{\"id\":\"abc1234def5678\",\"message\":\"smoke push commit\",\"author\":{\"name\":\"Smoke\"},\"added\":[\"src/smoke.ts\"],\"modified\":[],\"removed\":[]}]}"
+webhook_sig="sha256=$(printf '%s' "${webhook_payload}" | openssl dgst -sha256 -hmac "${webhook_secret}" | awk '{print $NF}')"
+
+bad_wh_code="$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' \
+  -X POST \
+  -H 'Content-Type: application/json' \
+  -H 'X-GitHub-Event: push' \
+  -H "X-GitHub-Delivery: ${webhook_delivery_id}-bad" \
+  -H 'X-Hub-Signature-256: sha256=0000000000000000000000000000000000000000000000000000000000000000' \
+  --data-raw "${webhook_payload}" \
+  "${WEB_URL%/}/api/v1/webhooks/github")"
+if [[ "${bad_wh_code}" != "401" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 401 for invalid GitHub webhook signature, got ${bad_wh_code}" >&2
+  exit 1
+fi
+
+wh_resp="$(curl -sS --max-time 10 -w $'\n%{http_code}' \
+  -X POST \
+  -H 'Content-Type: application/json' \
+  -H 'X-GitHub-Event: push' \
+  -H "X-GitHub-Delivery: ${webhook_delivery_id}" \
+  -H "X-Hub-Signature-256: ${webhook_sig}" \
+  --data-raw "${webhook_payload}" \
+  "${WEB_URL%/}/api/v1/webhooks/github")"
+wh_code="$(echo "${wh_resp}" | tail -n 1)"
+wh_body="$(echo "${wh_resp}" | sed '$d')"
+if [[ "${wh_code}" != "200" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 200 from signed webhook delivery, got ${wh_code}: ${wh_body}" >&2
+  exit 1
+fi
+echo "${wh_body}" | grep -q '"status":"processed"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: signed webhook response missing processed status: ${wh_body}" >&2
+  exit 1
+}
+
+wh_dup_body="$(curl -fsS --max-time 10 \
+  -X POST \
+  -H 'Content-Type: application/json' \
+  -H 'X-GitHub-Event: push' \
+  -H "X-GitHub-Delivery: ${webhook_delivery_id}" \
+  -H "X-Hub-Signature-256: ${webhook_sig}" \
+  --data-raw "${webhook_payload}" \
+  "${WEB_URL%/}/api/v1/webhooks/github")"
+echo "${wh_dup_body}" | grep -q '"duplicate":true' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: duplicate webhook delivery was not marked idempotent: ${wh_dup_body}" >&2
+  exit 1
+}
+
+events_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/events")"
+echo "${events_body}" | grep -q 'src/smoke.ts' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: repository events missing changed file src/smoke.ts: ${events_body}" >&2
+  exit 1
+}
+
+foreign_events_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/events")"
+if [[ "${foreign_events_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider repository events access, got ${foreign_events_code}" >&2
+  exit 1
+fi
+
+curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -X POST "${WEB_URL%/}/api/v1/auth/logout" || true
+rm -f "${COOKIE_JAR_3}"
 
 # Revoked invitation cannot be accepted
 rev_inv_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
