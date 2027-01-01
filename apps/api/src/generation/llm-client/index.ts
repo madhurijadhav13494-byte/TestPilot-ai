@@ -1,0 +1,40 @@
+export {
+  joinUrl,
+  mapHttpStatusToError,
+  normalizeBaseUrl,
+  postJsonWithRetry,
+  redactProviderMessage,
+  type PostJsonOptions,
+} from './llm-client.http';
+export { createLlmClient, LlmClientService } from './llm-client.service';
+export {
+  DEFAULT_ANTHROPIC_MAX_TOKENS,
+  DEFAULT_LLM_BASE_URLS,
+  DEFAULT_LLM_MAX_RETRIES,
+  DEFAULT_LLM_MODELS,
+  DEFAULT_LLM_TIMEOUT_MS,
+  LLM_CLIENT_OPTIONS,
+  LLM_PROVIDERS,
+  LlmClientError,
+  type LlmClientErrorCode,
+  type LlmClientErrorOptions,
+  type LlmClientStatus,
+  type LlmCompletionRequest,
+  type LlmCompletionResponse,
+  type LlmFinishReason,
+  type LlmMessage,
+  type LlmProviderAdapter,
+  type LlmProviderConfig,
+  type LlmProviderName,
+  type LlmRequestMetadata,
+  type LlmRole,
+  type LlmTokenUsage,
+  type LlmUsageBucket,
+  type LlmUsageSummary,
+} from './llm-client.types';
+export {
+  AnthropicProvider,
+  GoogleGeminiProvider,
+  OpenAiCompatibleProvider,
+  createLlmProviderAdapter,
+} from './providers';

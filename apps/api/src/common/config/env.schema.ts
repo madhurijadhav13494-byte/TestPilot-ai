@@ -67,6 +67,13 @@ export const envSchema = z.object({
     z.enum(['openai', 'anthropic', 'google', 'custom']).optional(),
   ),
   LLM_API_KEY: optionalNonEmptyString,
+  LLM_MODEL: optionalNonEmptyString,
+  LLM_BASE_URL: z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    urlWithProtocols(['http:', 'https:'], 'LLM_BASE_URL').optional(),
+  ),
+  LLM_TIMEOUT_MS: z.coerce.number().int().min(1000).max(300000).default(30000),
+  LLM_MAX_RETRIES: z.coerce.number().int().min(0).max(5).default(2),
   WORKER_TIMEOUT_MS: z.coerce.number().int().min(1000).max(3600000).default(300000),
   WORKER_MEMORY_MB: z.coerce.number().int().min(64).max(16384).default(512),
   INTERNAL_WORKER_TOKEN: optionalNonEmptyString,

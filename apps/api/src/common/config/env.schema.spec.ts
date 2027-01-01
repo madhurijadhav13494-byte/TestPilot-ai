@@ -28,6 +28,10 @@ describe('validateEnv', () => {
     expect(config.DATABASE_CONNECTION_TIMEOUT_MS).toBe(5000);
     expect(config.DATABASE_RUN_MIGRATIONS).toBe(true);
     expect(config.DATABASE_MIGRATIONS_DIR).toBeUndefined();
+    expect(config.LLM_MODEL).toBeUndefined();
+    expect(config.LLM_BASE_URL).toBeUndefined();
+    expect(config.LLM_TIMEOUT_MS).toBe(30000);
+    expect(config.LLM_MAX_RETRIES).toBe(2);
   });
 
   it('parses database pool and migration settings accurately', () => {
@@ -64,6 +68,10 @@ describe('validateEnv', () => {
       WORKER_MEMORY_MB: '1024',
       LLM_PROVIDER: 'openai',
       LLM_API_KEY: 'sk-test-key',
+      LLM_MODEL: 'gpt-4o',
+      LLM_BASE_URL: 'https://llm.example.com/v1',
+      LLM_TIMEOUT_MS: '45000',
+      LLM_MAX_RETRIES: '3',
     });
 
     expect(config.NODE_ENV).toBe('production');
@@ -73,6 +81,10 @@ describe('validateEnv', () => {
     expect(config.WORKER_MEMORY_MB).toBe(1024);
     expect(config.LLM_PROVIDER).toBe('openai');
     expect(config.LLM_API_KEY).toBe('sk-test-key');
+    expect(config.LLM_MODEL).toBe('gpt-4o');
+    expect(config.LLM_BASE_URL).toBe('https://llm.example.com/v1');
+    expect(config.LLM_TIMEOUT_MS).toBe(45000);
+    expect(config.LLM_MAX_RETRIES).toBe(3);
   });
 
   it('rejects missing required variables', () => {
