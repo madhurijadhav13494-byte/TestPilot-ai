@@ -84,6 +84,50 @@ function createFetchMock(role: 'admin' | 'developer' = 'admin') {
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
     }
+    if (url.includes('/quality-reports/weekly')) {
+      return new Response(
+        JSON.stringify({
+          organizationId: ORG_ID,
+          reports: [
+            {
+              id: 'weekly-1',
+              reportId: 'weekly-1',
+              organizationId: ORG_ID,
+              periodStart: '2026-12-24T00:00:00.000Z',
+              periodEnd: '2026-12-31T00:00:00.000Z',
+              status: 'generated',
+              metrics: {
+                activeRepositories: 1,
+                totalExecutions: 5,
+                completedExecutions: 4,
+                failedExecutions: 1,
+                timeoutExecutions: 0,
+                cancelledExecutions: 0,
+                passRatePercent: 80,
+                previousPassRatePercent: 70,
+                passRateDeltaPercent: 10,
+                totalTestCases: 50,
+                passedTestCases: 46,
+                failedTestCases: 4,
+                skippedTestCases: 0,
+                averageDurationMs: 2200,
+                openIssuesCount: 2,
+                newIssuesCount: 1,
+                criticalIssuesCount: 1,
+                latestCoveragePercent: 85,
+                prSummariesCount: 3,
+                topFailingRepositories: [],
+              },
+              summaryText: 'Weekly Quality Report for Acme Quality: 80% pass rate.',
+              generatedBy: 'user-1',
+              createdAt: '2026-12-31T12:00:00.000Z',
+              updatedAt: '2026-12-31T12:00:00.000Z',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
     if (url.includes('/quality-report/weekly')) {
       return new Response(
         JSON.stringify({
@@ -175,6 +219,17 @@ function createFetchMock(role: 'admin' | 'developer' = 'admin') {
         { status: 200, headers: { 'Content-Type': 'application/json' } },
       );
     }
+    if (url.includes(`/executions/${EXEC_ID}/pr-summary`)) {
+      return new Response(
+        JSON.stringify({
+          executionId: EXEC_ID,
+          prNumber: 42,
+          checkRunId: 'check-1',
+          conclusion: 'failure',
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
     if (url.includes(`/executions/${EXEC_ID}/report`)) {
       return new Response('%PDF-1.4\n%%EOF\n', {
         status: 200,
@@ -256,6 +311,54 @@ describe('ReportsPage', () => {
         'Weekly quality report generated (2 notification(s) dispatched).',
       );
     });
+    expect(screen.getByTestId('weekly-reports-history')).toBeInTheDocument();
+
+    // Search with framework, PR #, and date filters
+    fireEvent.change(screen.getByTestId('reports-framework-filter'), {
+      target: { value: 'pytest' },
+    });
+    fireEvent.change(screen.getByTestId('reports-pr-filter'), {
+      target: { value: '42' },
+    });
+    fireEvent.change(screen.getByTestId('reports-from-date-filter'), {
+      target: { value: '2026-12-01' },
+    });
+    fireEvent.change(screen.getByTestId('reports-to-date-filter'), {
+      target: { value: '2026-12-31' },
+    });
+    fireEvent.click(screen.getByTestId('reports-search-button'));
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.stringContaining('framework=pytest'),
+        expect.anything(),
+      );
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.stringContaining('prNumber=42'),
+        expect.anything(),
+      );
+    });
+
+    // Send PR test summary from history row
+    fireEvent.click(screen.getByTestId(`send-pr-summary-${EXEC_ID}`));
+    await waitFor(() => {
+      expect(screen.getByTestId('reports-notice')).toHaveTextContent(
+        'PR #42 test summary recorded (failure).',
+      );
+    });
+
+    // Filter notifications by event type
+    fireEvent.change(screen.getByTestId('notifications-event-filter'), {
+      target: { value: 'critical_issue' },
+    });
+    await waitFor(() => {
+      expect(fetchSpy).toHaveBeenCalledWith(
+        expect.stringContaining('eventType=critical_issue'),
+        expect.anything(),
+      );
+    });
+
+    // Admin can adjust weekly report day
+    expect(screen.getByTestId('setting-weekly-report-day')).not.toBeDisabled();
   });
 
   it('disables org notification settings controls for non-admin members', async () => {
@@ -275,6 +378,7 @@ describe('ReportsPage', () => {
       expect(screen.getByTestId('setting-email-failed-tests')).toBeInTheDocument();
     });
     expect(screen.getByTestId('setting-email-failed-tests')).toBeDisabled();
+    expect(screen.getByTestId('setting-weekly-report-day')).toBeDisabled();
     expect(screen.queryByTestId('save-notification-settings-button')).not.toBeInTheDocument();
     expect(screen.getByTestId('personal-email-failed-tests')).not.toBeDisabled();
   });

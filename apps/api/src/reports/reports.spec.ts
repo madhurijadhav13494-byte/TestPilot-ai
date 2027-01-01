@@ -1,4 +1,4 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DatabaseService } from '../common/database';
 import type { OrganizationsService } from '../organizations';
@@ -350,6 +350,179 @@ describe('NotificationsService (Story 9.2)', () => {
     expect(result.notification.eventType).toBe('pr_summary');
     expect(result.notification.channel).toBe('github_pr');
   });
+
+  it('sends critical issue email only to subscribed org members and skips when disabled', async () => {
+    let orgEnabled = true;
+    const inserted: Array<Record<string, unknown>> = [];
+    const query = vi.fn(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('FROM organization_notification_settings')) {
+        return {
+          rows: [
+            {
+              email_on_failed_tests: true,
+              email_on_critical_issues: orgEnabled,
+              pr_summaries_enabled: true,
+              weekly_report_enabled: true,
+              weekly_report_day: 1,
+            },
+          ],
+        };
+      }
+      if (sql.includes('FROM organization_members')) {
+        return {
+          rows: [
+            {
+              user_id: USER_ADMIN,
+              email: 'admin@acme.test',
+              name: 'Admin',
+              email_on_failed_tests: true,
+              email_on_critical_issues: true,
+              weekly_report: true,
+            },
+            {
+              user_id: USER_DEV,
+              email: 'muted@acme.test',
+              name: 'Muted Dev',
+              email_on_failed_tests: true,
+              email_on_critical_issues: false,
+              weekly_report: true,
+            },
+          ],
+        };
+      }
+      if (sql.includes('INSERT INTO notifications_log')) {
+        const row = {
+          id: `notif-crit-${inserted.length + 1}`,
+          organization_id: params[0],
+          repository_id: params[1],
+          execution_id: params[2],
+          issue_id: params[3],
+          event_type: params[4],
+          channel: params[5],
+          recipient_user_id: params[6],
+          recipient_email: params[7],
+          subject: params[8],
+          body: params[9],
+          delivery_mode: params[10],
+          delivery_state: params[11],
+          error: params[12],
+          metadata: JSON.parse(String(params[13])),
+          created_at: new Date().toISOString(),
+        };
+        inserted.push(row);
+        return { rows: [row] };
+      }
+      return { rows: [] };
+    });
+
+    const service = new NotificationsService({ query } as unknown as DatabaseService);
+    const sent = await service.notifyCriticalIssue({
+      organizationId: ORG_ID,
+      repositoryId: REPO_ID,
+      executionId: EXEC_ID,
+      issueId: ISSUE_ID,
+      title: 'SQL injection vulnerability',
+      category: 'security',
+      filePath: 'src/db.ts',
+      remediation: 'Use parameterized queries',
+    });
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0].eventType).toBe('critical_issue');
+    expect(sent[0].channel).toBe('email');
+    expect(sent[0].recipientEmail).toBe('admin@acme.test');
+
+    orgEnabled = false;
+    const skipped = await service.notifyCriticalIssue({
+      organizationId: ORG_ID,
+      repositoryId: REPO_ID,
+      executionId: EXEC_ID,
+      issueId: ISSUE_ID,
+      title: 'SQL injection vulnerability',
+      category: 'security',
+      filePath: 'src/db.ts',
+      remediation: 'Use parameterized queries',
+    });
+    expect(skipped).toHaveLength(0);
+  });
+
+  it('sends weekly quality report email only when org and user preferences allow', async () => {
+    const query = vi.fn(async (sql: string, params: unknown[] = []) => {
+      if (sql.includes('FROM organization_notification_settings')) {
+        return {
+          rows: [
+            {
+              email_on_failed_tests: true,
+              email_on_critical_issues: true,
+              pr_summaries_enabled: true,
+              weekly_report_enabled: true,
+              weekly_report_day: 5,
+            },
+          ],
+        };
+      }
+      if (sql.includes('FROM organization_members')) {
+        return {
+          rows: [
+            {
+              user_id: USER_ADMIN,
+              email: 'admin@acme.test',
+              name: 'Admin',
+              email_on_failed_tests: true,
+              email_on_critical_issues: true,
+              weekly_report: true,
+            },
+            {
+              user_id: USER_DEV,
+              email: 'optout@acme.test',
+              name: 'Opt Out',
+              email_on_failed_tests: true,
+              email_on_critical_issues: true,
+              weekly_report: false,
+            },
+          ],
+        };
+      }
+      if (sql.includes('INSERT INTO notifications_log')) {
+        return {
+          rows: [
+            {
+              id: 'notif-weekly-1',
+              organization_id: params[0],
+              repository_id: null,
+              execution_id: null,
+              issue_id: null,
+              event_type: params[4],
+              channel: params[5],
+              recipient_user_id: params[6],
+              recipient_email: params[7],
+              subject: params[8],
+              body: params[9],
+              delivery_mode: params[10],
+              delivery_state: params[11],
+              error: params[12],
+              metadata: JSON.parse(String(params[13])),
+              created_at: new Date().toISOString(),
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    });
+
+    const service = new NotificationsService({ query } as unknown as DatabaseService);
+    const sent = await service.notifyWeeklyReport({
+      organizationId: ORG_ID,
+      reportId: 'weekly-1',
+      periodStart: '2026-12-24T00:00:00.000Z',
+      periodEnd: '2026-12-31T00:00:00.000Z',
+      summaryText: 'Weekly Quality Report summary',
+    });
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0].eventType).toBe('weekly_report');
+    expect(sent[0].recipientEmail).toBe('admin@acme.test');
+  });
 });
 
 describe('ReportsService (Stories 9.1-9.3)', () => {
@@ -571,5 +744,236 @@ describe('ReportsService (Stories 9.1-9.3)', () => {
     });
     expect(res.report.id).toBe('weekly-1');
     expect(res.notificationsSent).toBe(1);
+  });
+
+  it('rejects invalid report format and embeds stored artifacts, issues, and history', async () => {
+    await expect(
+      service.generateExecutionReport(USER_ADMIN, EXEC_ID, 'xml'),
+    ).rejects.toThrow(BadRequestException);
+
+    dbQuery.mockImplementation(async (sql: string) => {
+      if (sql.includes('FROM test_executions te') && sql.includes('INNER JOIN organizations o')) {
+        return {
+          rows: [
+            {
+              id: EXEC_ID,
+              organization_id: ORG_ID,
+              organization_name: 'Acme Quality',
+              repository_id: REPO_ID,
+              repository_full_name: 'acme/web-app',
+              worker_id: 'worker-1',
+              branch: 'main',
+              commit_sha: 'abc1234',
+              pr_number: 42,
+              language: 'python',
+              framework: 'pytest',
+              environment: 'python-3.12',
+              status: 'failed',
+              test_targets: ['tests/test_auth.py'],
+              command: ['pytest'],
+              exit_code: 1,
+              summary: { total: 2, passed: 1, failed: 1, skipped: 0, durationMs: 1200 },
+              test_results: sampleReportData.testResults,
+              logs: ['pytest started', '1 failed'],
+              stack_traces: sampleReportData.stackTraces,
+              error: 'AssertionError',
+              started_at: '2026-12-31T10:00:00.000Z',
+              finished_at: '2026-12-31T10:01:00.000Z',
+              created_at: '2026-12-31T09:59:00.000Z',
+            },
+          ],
+        };
+      }
+      if (sql.includes('FROM execution_artifacts')) {
+        return {
+          rows: [
+            {
+              id: 'art-1',
+              name: 'junit.xml',
+              artifact_type: 'junit',
+              mime_type: 'application/xml',
+              size_bytes: 256,
+              created_at: '2026-12-31T10:01:00.000Z',
+            },
+          ],
+        };
+      }
+      if (sql.includes('FROM detected_issues') && sql.includes('ORDER BY created_at DESC')) {
+        return {
+          rows: [
+            {
+              id: ISSUE_ID,
+              title: 'Token refresh returns 401',
+              category: 'auth',
+              kind: 'confirmed_failure',
+              severity: 'critical',
+              status: 'open',
+              file_path: 'src/auth.py',
+              line_start: 88,
+              remediation: 'Refresh signing key lookup',
+              confidence: '0.95',
+              created_at: '2026-12-31T10:01:10.000Z',
+            },
+          ],
+        };
+      }
+      if (sql.includes('FROM execution_history')) {
+        return {
+          rows: [
+            {
+              id: 'hist-1',
+              event_type: 'failed',
+              status: 'failed',
+              actor_type: 'worker',
+              actor_id: 'worker-1',
+              message: 'Execution failed',
+              created_at: '2026-12-31T10:01:00.000Z',
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    });
+
+    const json = await service.generateExecutionReport(USER_ADMIN, EXEC_ID, 'json');
+    const parsed = JSON.parse(json.buffer.toString('utf8')) as ExecutionReportData;
+    expect(parsed.artifacts).toHaveLength(1);
+    expect(parsed.issues[0].severity).toBe('critical');
+    expect(parsed.history).toHaveLength(1);
+
+    const csv = await service.generateExecutionReport(USER_ADMIN, EXEC_ID, 'csv');
+    expect(csv.buffer.toString('utf8')).toContain('Token refresh returns 401');
+  });
+
+  it('supports execution history framework, prNumber, date filters, and pagination', async () => {
+    const res = await service.searchExecutionHistory(USER_ADMIN, ORG_ID, {
+      q: 'acme',
+      framework: 'pytest',
+      language: 'python',
+      prNumber: '42',
+      fromDate: '2026-12-01',
+      toDate: '2026-12-31',
+      limit: '10',
+      offset: '0',
+    });
+    expect(res.total).toBe(1);
+    expect(res.limit).toBe(10);
+    expect(res.filters.framework).toBe('pytest');
+    expect(res.filters.prNumber).toBe(42);
+
+    await expect(
+      service.searchExecutionHistory(USER_ADMIN, ORG_ID, { fromDate: 'not-a-date' }),
+    ).rejects.toThrow(BadRequestException);
+  });
+
+  it('triggers PR summary, validates missing prNumber, and blocks viewers', async () => {
+    dbQuery.mockImplementation(async (sql: string) => {
+      if (sql.includes('SELECT id, organization_id, repository_id')) {
+        return {
+          rows: [
+            {
+              id: EXEC_ID,
+              organization_id: ORG_ID,
+              repository_id: REPO_ID,
+              branch: 'feat/reports',
+              commit_sha: 'abc1234',
+              pr_number: null,
+              status: 'failed',
+              summary: { total: 2, passed: 1, failed: 1, skipped: 0, durationMs: 1200 },
+            },
+          ],
+        };
+      }
+      return { rows: [] };
+    });
+
+    await expect(service.triggerPrSummary(USER_ADMIN, EXEC_ID, {})).rejects.toThrow(
+      BadRequestException,
+    );
+
+    const res = await service.triggerPrSummary(USER_ADMIN, EXEC_ID, { prNumber: 77 });
+    expect(res.prNumber).toBe(77);
+    expect(notificationsService.postPrSummaryForExecution).toHaveBeenCalledWith(
+      expect.objectContaining({ prNumber: 77, executionId: EXEC_ID }),
+    );
+    expect(dbQuery).toHaveBeenCalledWith(
+      expect.stringContaining('UPDATE test_executions SET pr_number'),
+      [EXEC_ID, 77],
+    );
+
+    (orgService.requireMembershipOrNotFound as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      role: 'viewer',
+    });
+    await expect(
+      service.triggerPrSummary(USER_DEV, EXEC_ID, { prNumber: 77 }),
+    ).rejects.toThrow(ForbiddenException);
+  });
+
+  it('updates weeklyReportDay, personal subscriptions, filters notifications, and lists weekly reports', async () => {
+    const settingsRes = await service.updateNotificationSettings(USER_ADMIN, ORG_ID, {
+      weeklyReportDay: 5,
+    });
+    expect(settingsRes.organizationId).toBe(ORG_ID);
+    expect(dbQuery).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO organization_notification_settings'),
+      expect.arrayContaining([ORG_ID, 5, USER_ADMIN]),
+    );
+
+    await service.updateMySubscription(USER_DEV, ORG_ID, {
+      emailOnFailedTests: false,
+      weeklyReport: false,
+    });
+    expect(dbQuery).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO notification_subscriptions'),
+      [ORG_ID, USER_DEV, false, true, false],
+    );
+
+    dbQuery.mockResolvedValueOnce({
+      rows: [
+        {
+          id: 'notif-crit-1',
+          organization_id: ORG_ID,
+          repository_id: REPO_ID,
+          execution_id: EXEC_ID,
+          issue_id: ISSUE_ID,
+          event_type: 'critical_issue',
+          channel: 'email',
+          recipient_user_id: USER_ADMIN,
+          recipient_email: 'admin@acme.test',
+          subject: 'CRITICAL',
+          body: 'body',
+          delivery_mode: 'recorded',
+          delivery_state: 'recorded_local',
+          error: null,
+          metadata: {},
+          created_at: '2026-12-31T12:00:00.000Z',
+        },
+      ],
+    });
+    const notifs = await service.listNotifications(USER_ADMIN, ORG_ID, {
+      eventType: 'critical_issue',
+    });
+    expect(notifs.total).toBe(1);
+    expect(notifs.notifications[0].eventType).toBe('critical_issue');
+
+    dbQuery.mockResolvedValueOnce({
+      rows: [
+        {
+          id: 'weekly-1',
+          organization_id: ORG_ID,
+          period_start: '2026-12-24T00:00:00.000Z',
+          period_end: '2026-12-31T00:00:00.000Z',
+          status: 'generated',
+          metrics: { totalExecutions: 3, passRatePercent: 66.7 },
+          summary_text: 'Weekly summary',
+          generated_by: USER_ADMIN,
+          created_at: '2026-12-31T12:00:00.000Z',
+          updated_at: '2026-12-31T12:00:00.000Z',
+        },
+      ],
+    });
+    const history = await service.listWeeklyQualityReports(USER_ADMIN, ORG_ID);
+    expect(history.reports).toHaveLength(1);
+    expect(history.reports[0].reportId).toBe('weekly-1');
   });
 });

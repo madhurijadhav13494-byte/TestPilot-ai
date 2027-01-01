@@ -1810,8 +1810,17 @@ if [[ "${foreign_report_code}" != "404" ]]; then
   exit 1
 fi
 
+invalid_report_format_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/executions/${exec_id}/report?format=xml")"
+if [[ "${invalid_report_format_code}" != "400" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 400 for invalid report format, got ${invalid_report_format_code}" >&2
+  exit 1
+fi
+
+smoke_utc_date="$(date -u +%Y-%m-%d)"
 history_search_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
-  "${WEB_URL%/}/api/v1/orgs/${org_id}/execution-history?q=smoke")"
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/execution-history?q=smoke&status=failed&fromDate=${smoke_utc_date}&toDate=${smoke_utc_date}")"
 echo "${history_search_body}" | grep -q "${exec_id}" || {
   rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
   echo "FAIL: execution history search missing ${exec_id}: ${history_search_body}" >&2
@@ -1826,7 +1835,7 @@ if [[ "${foreign_history_search_code}" != "404" ]]; then
 fi
 
 notif_list_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
-  "${WEB_URL%/}/api/v1/orgs/${org_id}/notifications")"
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/notifications?eventType=execution_failed")"
 echo "${notif_list_body}" | grep -q '"execution_failed"' || {
   rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
   echo "FAIL: notifications log missing execution_failed notification: ${notif_list_body}" >&2
@@ -1845,11 +1854,26 @@ fi
 
 notif_settings_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
   -X PUT -H 'Content-Type: application/json' \
-  -d '{"emailOnFailedTests":true,"emailOnCriticalIssues":true,"prSummaries":true,"weeklyReport":true}' \
+  -d '{"emailOnFailedTests":true,"emailOnCriticalIssues":true,"prSummaries":true,"weeklyReport":true,"weeklyReportDay":5}' \
   "${WEB_URL%/}/api/v1/orgs/${org_id}/notification-settings")"
 echo "${notif_settings_body}" | grep -q '"weeklyReport":true' || {
   rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
   echo "FAIL: notification settings update missing weeklyReport:true: ${notif_settings_body}" >&2
+  exit 1
+}
+echo "${notif_settings_body}" | grep -q '"weeklyReportDay":5' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: notification settings update missing weeklyReportDay:5: ${notif_settings_body}" >&2
+  exit 1
+}
+
+personal_sub_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR_2}" \
+  -X PUT -H 'Content-Type: application/json' \
+  -d '{"emailOnFailedTests":true,"emailOnCriticalIssues":true,"weeklyReport":true}' \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/notification-settings/me")"
+echo "${personal_sub_body}" | grep -q '"isCustom":true' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: personal notification subscription missing isCustom:true: ${personal_sub_body}" >&2
   exit 1
 }
 
@@ -1870,6 +1894,14 @@ echo "${pr_summary_body}" | grep -q 'PR #77' || {
   exit 1
 }
 
+notif_pr_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/notifications?eventType=pr_summary")"
+echo "${notif_pr_body}" | grep -q '"pr_summary"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: notifications log missing pr_summary notification: ${notif_pr_body}" >&2
+  exit 1
+}
+
 weekly_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
   -X POST -H 'Content-Type: application/json' \
   -d '{"notify":true}' \
@@ -1886,6 +1918,23 @@ echo "${weekly_body}" | grep -q '"totalExecutions":' || {
   echo "FAIL: weekly quality report missing totalExecutions: ${weekly_body}" >&2
   exit 1
 }
+
+weekly_list_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/quality-reports/weekly")"
+echo "${weekly_list_body}" | grep -q '"reports":\[' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: weekly quality reports list malformed: ${weekly_list_body}" >&2
+  exit 1
+}
+
+notif_weekly_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/notifications?eventType=weekly_report")"
+echo "${notif_weekly_body}" | grep -q '"weekly_report"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: notifications log missing weekly_report notification: ${notif_weekly_body}" >&2
+  exit 1
+}
+
 foreign_weekly_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
   "${WEB_URL%/}/api/v1/orgs/${org_id}/quality-report/weekly")"
 if [[ "${foreign_weekly_code}" != "404" ]]; then

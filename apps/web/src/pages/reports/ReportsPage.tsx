@@ -6,8 +6,10 @@ import {
   fetchLatestWeeklyReport,
   fetchNotifications,
   fetchNotificationSettings,
+  fetchWeeklyReports,
   generateWeeklyReport,
   searchExecutionHistory,
+  triggerExecutionPrSummary,
   updateMyNotificationSubscription,
   updateNotificationSettings,
   type ExecutionHistoryFilters,
@@ -17,6 +19,17 @@ import {
   type ReportFormat,
   type WeeklyQualityReport,
 } from './reportsApi';
+
+const HISTORY_PAGE_SIZE = 25;
+const WEEKDAY_LABELS = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+];
 
 export interface ReportsPageProps {
   currentUser: AuthUser | null;
@@ -73,18 +86,32 @@ export function ReportsPage({
   const [queryInput, setQueryInput] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [branchFilter, setBranchFilter] = useState('');
-  const [appliedFilters, setAppliedFilters] = useState<ExecutionHistoryFilters>({});
+  const [frameworkFilter, setFrameworkFilter] = useState('');
+  const [prNumberFilter, setPrNumberFilter] = useState('');
+  const [fromDateFilter, setFromDateFilter] = useState('');
+  const [toDateFilter, setToDateFilter] = useState('');
+  const [appliedFilters, setAppliedFilters] = useState<ExecutionHistoryFilters>({
+    limit: HISTORY_PAGE_SIZE,
+    offset: 0,
+  });
   const [executions, setExecutions] = useState<ExecutionHistoryItem[]>([]);
   const [totalExecutions, setTotalExecutions] = useState(0);
   const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
+  const [prSummaryExecId, setPrSummaryExecId] = useState<string | null>(null);
+  const [prSummaryNumberInput, setPrSummaryNumberInput] = useState('');
+  const [sendingPrSummaryId, setSendingPrSummaryId] = useState<string | null>(null);
 
   // Weekly quality report
   const [weeklyReport, setWeeklyReport] = useState<WeeklyQualityReport | null>(null);
+  const [weeklyReportsHistory, setWeeklyReportsHistory] = useState<WeeklyQualityReport[]>([]);
   const [generatingWeekly, setGeneratingWeekly] = useState(false);
 
   // Notifications & settings
   const [settings, setSettings] = useState<NotificationSettingsResponse | null>(null);
   const [notifications, setNotifications] = useState<NotificationLogEntry[]>([]);
+  const [notificationEventFilter, setNotificationEventFilter] = useState<
+    '' | NotificationLogEntry['eventType']
+  >('');
   const [savingSettings, setSavingSettings] = useState(false);
   const [savingPersonal, setSavingPersonal] = useState(false);
 
@@ -120,6 +147,7 @@ export function ReportsPage({
       setOrganizations([]);
       setExecutions([]);
       setWeeklyReport(null);
+      setWeeklyReportsHistory([]);
       setSettings(null);
       setNotifications([]);
       setLoading(false);
@@ -131,20 +159,28 @@ export function ReportsPage({
   }, [currentUser, sessionLoading, loadOrgs]);
 
   const loadReportsData = useCallback(
-    async (orgId: string, filters: ExecutionHistoryFilters, signal?: AbortSignal) => {
+    async (
+      orgId: string,
+      filters: ExecutionHistoryFilters,
+      eventType: '' | NotificationLogEntry['eventType'],
+      signal?: AbortSignal,
+    ) => {
       if (!orgId) return;
       setLoading(true);
       setError(null);
       try {
-        const [historyRes, weeklyRes, settingsRes, notificationsRes] = await Promise.all([
-          searchExecutionHistory(orgId, filters, signal),
-          fetchLatestWeeklyReport(orgId, signal),
-          fetchNotificationSettings(orgId, signal),
-          fetchNotifications(orgId, signal),
-        ]);
+        const [historyRes, weeklyRes, weeklyListRes, settingsRes, notificationsRes] =
+          await Promise.all([
+            searchExecutionHistory(orgId, filters, signal),
+            fetchLatestWeeklyReport(orgId, signal),
+            fetchWeeklyReports(orgId, signal),
+            fetchNotificationSettings(orgId, signal),
+            fetchNotifications(orgId, signal, eventType || undefined),
+          ]);
         setExecutions(historyRes.executions);
         setTotalExecutions(historyRes.total);
         setWeeklyReport(weeklyRes.report);
+        setWeeklyReportsHistory(weeklyListRes.reports);
         setSettings(settingsRes);
         setNotifications(notificationsRes.notifications);
       } catch (err: unknown) {
@@ -160,16 +196,26 @@ export function ReportsPage({
   useEffect(() => {
     if (!currentUser || !selectedOrgId) return;
     const controller = new AbortController();
-    void loadReportsData(selectedOrgId, appliedFilters, controller.signal);
+    void loadReportsData(selectedOrgId, appliedFilters, notificationEventFilter, controller.signal);
     return () => controller.abort();
-  }, [currentUser, selectedOrgId, appliedFilters, loadReportsData]);
+  }, [currentUser, selectedOrgId, appliedFilters, notificationEventFilter, loadReportsData]);
 
   const handleSearchSubmit = (e: FormEvent) => {
     e.preventDefault();
+    const parsedPr = prNumberFilter.trim() ? Number(prNumberFilter.trim()) : undefined;
     setAppliedFilters({
       q: queryInput.trim() || undefined,
       status: statusFilter || undefined,
       branch: branchFilter.trim() || undefined,
+      framework: frameworkFilter.trim() || undefined,
+      prNumber:
+        parsedPr !== undefined && Number.isInteger(parsedPr) && parsedPr >= 1
+          ? parsedPr
+          : undefined,
+      fromDate: fromDateFilter || undefined,
+      toDate: toDateFilter || undefined,
+      limit: HISTORY_PAGE_SIZE,
+      offset: 0,
     });
   };
 
@@ -177,7 +223,43 @@ export function ReportsPage({
     setQueryInput('');
     setStatusFilter('');
     setBranchFilter('');
-    setAppliedFilters({});
+    setFrameworkFilter('');
+    setPrNumberFilter('');
+    setFromDateFilter('');
+    setToDateFilter('');
+    setAppliedFilters({ limit: HISTORY_PAGE_SIZE, offset: 0 });
+  };
+
+  const handlePageChange = (nextOffset: number) => {
+    setAppliedFilters((prev) => ({
+      ...prev,
+      limit: HISTORY_PAGE_SIZE,
+      offset: Math.max(0, nextOffset),
+    }));
+  };
+
+  const handleSendPrSummary = async (executionId: string, prNumber: number) => {
+    setSendingPrSummaryId(executionId);
+    setError(null);
+    setNotice(null);
+    try {
+      const result = await triggerExecutionPrSummary(executionId, prNumber);
+      setNotice(`PR #${result.prNumber} test summary recorded (${result.conclusion}).`);
+      setPrSummaryExecId(null);
+      setPrSummaryNumberInput('');
+      if (selectedOrgId) {
+        const refreshed = await fetchNotifications(
+          selectedOrgId,
+          undefined,
+          notificationEventFilter || undefined,
+        );
+        setNotifications(refreshed.notifications);
+      }
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to send PR test summary.');
+    } finally {
+      setSendingPrSummaryId(null);
+    }
   };
 
   const handleDownload = async (executionId: string, format: ReportFormat) => {
@@ -207,8 +289,12 @@ export function ReportsPage({
       setNotice(
         `Weekly quality report generated (${result.notificationsSent} notification(s) dispatched).`,
       );
-      const refreshed = await fetchNotifications(selectedOrgId);
+      const [refreshed, refreshedWeekly] = await Promise.all([
+        fetchNotifications(selectedOrgId, undefined, notificationEventFilter || undefined),
+        fetchWeeklyReports(selectedOrgId),
+      ]);
       setNotifications(refreshed.notifications);
+      setWeeklyReportsHistory(refreshedWeekly.reports);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unable to generate weekly quality report.');
     } finally {
@@ -227,6 +313,7 @@ export function ReportsPage({
         emailOnCriticalIssues: settings.emailOnCriticalIssues,
         prSummaries: settings.prSummaries,
         weeklyReport: settings.weeklyReport,
+        weeklyReportDay: settings.weeklyReportDay,
       });
       setSettings(updated);
       setNotice('Organization notification settings saved.');
@@ -419,6 +506,39 @@ export function ReportsPage({
             value={branchFilter}
             onChange={(e) => setBranchFilter(e.target.value)}
           />
+          <input
+            type="text"
+            className="field-input"
+            data-testid="reports-framework-filter"
+            placeholder="Framework (e.g. pytest)"
+            value={frameworkFilter}
+            onChange={(e) => setFrameworkFilter(e.target.value)}
+          />
+          <input
+            type="number"
+            min={1}
+            className="field-input"
+            data-testid="reports-pr-filter"
+            placeholder="PR #"
+            value={prNumberFilter}
+            onChange={(e) => setPrNumberFilter(e.target.value)}
+          />
+          <input
+            type="date"
+            className="field-input"
+            data-testid="reports-from-date-filter"
+            aria-label="From date"
+            value={fromDateFilter}
+            onChange={(e) => setFromDateFilter(e.target.value)}
+          />
+          <input
+            type="date"
+            className="field-input"
+            data-testid="reports-to-date-filter"
+            aria-label="To date"
+            value={toDateFilter}
+            onChange={(e) => setToDateFilter(e.target.value)}
+          />
           <button
             type="submit"
             className="btn btn-primary"
@@ -498,12 +618,98 @@ export function ReportsPage({
                             </button>
                           );
                         })}
+                        {item.prNumber ? (
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            data-testid={`send-pr-summary-${item.executionId}`}
+                            disabled={sendingPrSummaryId === item.executionId}
+                            onClick={() =>
+                              void handleSendPrSummary(item.executionId, item.prNumber!)
+                            }
+                          >
+                            {sendingPrSummaryId === item.executionId ? '...' : 'PR Summary'}
+                          </button>
+                        ) : prSummaryExecId === item.executionId ? (
+                          <>
+                            <input
+                              type="number"
+                              min={1}
+                              className="field-input"
+                              data-testid={`pr-summary-number-input-${item.executionId}`}
+                              placeholder="PR #"
+                              value={prSummaryNumberInput}
+                              onChange={(e) => setPrSummaryNumberInput(e.target.value)}
+                            />
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              data-testid={`confirm-pr-summary-${item.executionId}`}
+                              disabled={
+                                sendingPrSummaryId === item.executionId ||
+                                !Number.isInteger(Number(prSummaryNumberInput)) ||
+                                Number(prSummaryNumberInput) < 1
+                              }
+                              onClick={() =>
+                                void handleSendPrSummary(
+                                  item.executionId,
+                                  Number(prSummaryNumberInput),
+                                )
+                              }
+                            >
+                              Send
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            data-testid={`send-pr-summary-${item.executionId}`}
+                            onClick={() => {
+                              setPrSummaryExecId(item.executionId);
+                              setPrSummaryNumberInput('');
+                            }}
+                          >
+                            PR Summary
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
+            {totalExecutions > HISTORY_PAGE_SIZE ? (
+              <div className="button-group" data-testid="reports-history-pagination">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  data-testid="reports-history-prev"
+                  disabled={(appliedFilters.offset ?? 0) === 0}
+                  onClick={() =>
+                    handlePageChange((appliedFilters.offset ?? 0) - HISTORY_PAGE_SIZE)
+                  }
+                >
+                  Previous
+                </button>
+                <span className="status-label">
+                  Showing {(appliedFilters.offset ?? 0) + 1}–
+                  {Math.min((appliedFilters.offset ?? 0) + executions.length, totalExecutions)} of{' '}
+                  {totalExecutions}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  data-testid="reports-history-next"
+                  disabled={(appliedFilters.offset ?? 0) + HISTORY_PAGE_SIZE >= totalExecutions}
+                  onClick={() =>
+                    handlePageChange((appliedFilters.offset ?? 0) + HISTORY_PAGE_SIZE)
+                  }
+                >
+                  Next
+                </button>
+              </div>
+            ) : null}
           </div>
         )}
       </section>
@@ -569,15 +775,62 @@ export function ReportsPage({
         ) : (
           <p className="feature-card-body">No weekly quality report generated yet.</p>
         )}
+
+        {weeklyReportsHistory.length > 0 ? (
+          <div className="table-wrap" data-testid="weekly-reports-history">
+            <h4 className="feature-card-title">Recent Weekly Snapshots</h4>
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Period</th>
+                  <th>Executions</th>
+                  <th>Pass Rate</th>
+                  <th>Open Issues</th>
+                  <th>PR Summaries</th>
+                </tr>
+              </thead>
+              <tbody>
+                {weeklyReportsHistory.map((item) => (
+                  <tr key={item.reportId}>
+                    <td>
+                      {item.periodStart.slice(0, 10)} to {item.periodEnd.slice(0, 10)}
+                    </td>
+                    <td>{item.metrics.totalExecutions}</td>
+                    <td>{item.metrics.passRatePercent}%</td>
+                    <td>{item.metrics.openIssuesCount}</td>
+                    <td>{item.metrics.prSummariesCount}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
       </section>
 
       {/* Section 3: Notification settings & audit log */}
       <section className="panel-card" data-testid="reports-notifications-section">
         <div className="dashboard-section-header">
           <h3 className="feature-card-title">Email Notifications &amp; PR Summaries</h3>
-          <span className="status-pill" data-testid="notifications-count">
-            {notifications.length} sent
-          </span>
+          <div className="button-group">
+            <select
+              className="field-select"
+              data-testid="notifications-event-filter"
+              aria-label="Filter notifications by event type"
+              value={notificationEventFilter}
+              onChange={(e) =>
+                setNotificationEventFilter(e.target.value as '' | NotificationLogEntry['eventType'])
+              }
+            >
+              <option value="">All events</option>
+              <option value="execution_failed">Failed tests</option>
+              <option value="critical_issue">Critical issues</option>
+              <option value="pr_summary">PR summaries</option>
+              <option value="weekly_report">Weekly reports</option>
+            </select>
+            <span className="status-pill" data-testid="notifications-count">
+              {notifications.length} sent
+            </span>
+          </div>
         </div>
 
         {settings ? (
@@ -628,6 +881,27 @@ export function ReportsPage({
                 />
                 <span>Generate weekly quality report</span>
               </label>
+              <div className="form-row">
+                <label className="field-label" htmlFor="setting-weekly-report-day">
+                  Weekly report day
+                </label>
+                <select
+                  id="setting-weekly-report-day"
+                  className="field-select"
+                  data-testid="setting-weekly-report-day"
+                  value={settings.weeklyReportDay}
+                  disabled={!isAdmin}
+                  onChange={(e) =>
+                    setSettings({ ...settings, weeklyReportDay: Number(e.target.value) })
+                  }
+                >
+                  {WEEKDAY_LABELS.map((label, dayIdx) => (
+                    <option key={label} value={dayIdx}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </div>
               {isAdmin ? (
                 <button
                   type="button"

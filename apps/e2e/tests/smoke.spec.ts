@@ -484,17 +484,34 @@ test.describe('TesyPilot AI platform smoke', () => {
     await page.getByTestId('dashboard-clear-filters').click();
     await expect(page.getByTestId('dashboard-active-filters')).toHaveCount(0);
 
-    // Navigate to Reports & Notifications from sidebar and verify history, weekly report, and settings
+    // Navigate to Reports & Notifications from sidebar and verify history, exports, weekly report, and settings (FR-050)
     await page.getByTestId('sidebar-link-reports').click();
     await expect(page).toHaveURL(/\/reports$/);
     await expect(page.getByTestId('module-page-reports')).toBeVisible();
     await expect(page.getByTestId('reports-history-section')).toBeVisible();
     await expect(page.getByTestId('reports-search-input')).toBeVisible();
+    await expect(page.getByTestId('reports-framework-filter')).toBeVisible();
+    await expect(page.getByTestId('reports-pr-filter')).toBeVisible();
+    await expect(page.getByTestId('reports-from-date-filter')).toBeVisible();
+    await expect(page.getByTestId('reports-to-date-filter')).toBeVisible();
     await expect(page.getByTestId('reports-history-table')).toBeVisible();
     await expect(page.getByTestId('reports-weekly-section')).toBeVisible();
     await expect(page.getByTestId('generate-weekly-report-button')).toBeVisible();
+    await page.getByTestId('generate-weekly-report-button').click();
+    await expect(page.getByTestId('reports-notice')).toContainText('Weekly quality report generated');
+    await expect(page.getByTestId('weekly-reports-history')).toBeVisible();
     await expect(page.getByTestId('reports-notifications-section')).toBeVisible();
+    await expect(page.getByTestId('notifications-event-filter')).toBeVisible();
     await expect(page.getByTestId('notification-settings-form')).toBeVisible();
+    await expect(page.getByTestId('setting-weekly-report-day')).toBeVisible();
+    await page.getByTestId('setting-weekly-report-day').selectOption('5');
+    await page.getByTestId('save-notification-settings-button').click();
+    await expect(page.getByTestId('reports-notice')).toContainText(
+      'Organization notification settings saved.',
+    );
+    await page.getByTestId('notifications-event-filter').selectOption('weekly_report');
+    await expect(page.getByTestId('notifications-log-table')).toContainText('weekly_report');
+    await page.getByTestId('notifications-event-filter').selectOption('');
   });
 
   test('toggles light and dark theme and persists across reloads', async ({ page }) => {

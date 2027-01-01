@@ -5,6 +5,8 @@ export interface ExecutionHistoryFilters {
   branch?: string;
   status?: string;
   framework?: string;
+  language?: string;
+  prNumber?: number;
   fromDate?: string;
   toDate?: string;
   limit?: number;
@@ -144,6 +146,11 @@ export interface WeeklyQualityReportResponse {
   notificationsSent: number;
 }
 
+export interface WeeklyQualityReportListResponse {
+  organizationId: string;
+  reports: WeeklyQualityReport[];
+}
+
 async function readErrorMessage(response: Response, fallback: string): Promise<string> {
   try {
     const data = (await response.json()) as { message?: string | string[] };
@@ -169,6 +176,8 @@ export async function searchExecutionHistory(
   if (filters.branch) params.set('branch', filters.branch);
   if (filters.status) params.set('status', filters.status);
   if (filters.framework) params.set('framework', filters.framework);
+  if (filters.language) params.set('language', filters.language);
+  if (filters.prNumber !== undefined) params.set('prNumber', String(filters.prNumber));
   if (filters.fromDate) params.set('fromDate', filters.fromDate);
   if (filters.toDate) params.set('toDate', filters.toDate);
   if (filters.limit !== undefined) params.set('limit', String(filters.limit));
@@ -241,6 +250,7 @@ export async function updateNotificationSettings(
     emailOnCriticalIssues?: boolean;
     prSummaries?: boolean;
     weeklyReport?: boolean;
+    weeklyReportDay?: number;
   },
 ): Promise<NotificationSettingsResponse> {
   const response = await fetch(
@@ -284,15 +294,33 @@ export async function updateMyNotificationSubscription(
 export async function fetchNotifications(
   orgId: string,
   signal?: AbortSignal,
+  eventType?: NotificationLogEntry['eventType'],
 ): Promise<NotificationListResponse> {
+  const params = new URLSearchParams();
+  if (eventType) params.set('eventType', eventType);
+  const query = params.toString();
   const response = await fetch(
-    `/api/v1/orgs/${encodeURIComponent(orgId)}/notifications`,
+    `/api/v1/orgs/${encodeURIComponent(orgId)}/notifications${query ? `?${query}` : ''}`,
     { credentials: 'include', signal },
   );
   if (!response.ok) {
     throw new Error(await readErrorMessage(response, 'Failed to load notifications'));
   }
   return (await response.json()) as NotificationListResponse;
+}
+
+export async function fetchWeeklyReports(
+  orgId: string,
+  signal?: AbortSignal,
+): Promise<WeeklyQualityReportListResponse> {
+  const response = await fetch(
+    `/api/v1/orgs/${encodeURIComponent(orgId)}/quality-reports/weekly`,
+    { credentials: 'include', signal },
+  );
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response, 'Failed to load weekly report history'));
+  }
+  return (await response.json()) as WeeklyQualityReportListResponse;
 }
 
 export async function fetchLatestWeeklyReport(
