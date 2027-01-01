@@ -106,7 +106,7 @@ export interface RepositoryEventsListResponse {
 }
 
 export interface WebhookProcessResult {
-  status: 'processed' | 'duplicate' | 'ignored';
+  status: 'processed' | 'accepted' | 'duplicate' | 'ignored';
   duplicate: boolean;
   deliveryId: string;
   eventType: RepositoryEventType;
@@ -118,6 +118,11 @@ export interface WebhookProcessResult {
   commitSha: string | null;
   pipelineRunId?: string | null;
   pipelineStatus?: string | null;
+  processingMode?: 'async' | 'async_worker' | 'async_deferred';
+  ackLatencyMs?: number;
+  ackSlaMs?: number;
+  withinSla?: boolean;
+  encryptedAtRest?: boolean;
 }
 
 export type SyncTriggerType = 'manual' | 'scheduled' | 'webhook';

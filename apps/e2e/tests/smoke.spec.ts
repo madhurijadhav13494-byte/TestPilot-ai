@@ -45,6 +45,12 @@ test.describe('TesyPilot AI platform smoke', () => {
     await expect(page.getByTestId('backup-script-status')).toHaveText('Available');
     await expect(page.getByTestId('backup-dir-status')).toHaveText('Writable');
     await expect(page.getByTestId('monitoring-status')).toHaveText('Healthy');
+    await expect(page.getByTestId('nfr-status-card')).toBeVisible();
+    await expect(page.getByTestId('nfr-status')).toHaveText('Meeting SLAs');
+    await expect(page.getByTestId('nfr-003-status')).toContainText('AES-256-GCM');
+    await expect(page.getByTestId('nfr-005-status')).toContainText('5000 ms');
+    await expect(page.getByTestId('nfr-006-status')).toContainText('3000 ms');
+    await expect(page.getByTestId('nfr-007-status')).toContainText('99.5%');
   });
 
   test('navigates between module empty pages through the sidebar layout shell', async ({
@@ -433,6 +439,8 @@ test.describe('TesyPilot AI platform smoke', () => {
     await page.getByTestId('sidebar-link-dashboard').click();
     await expect(page).toHaveURL(/\/dashboard$/);
     await expect(page.getByTestId('module-page-dashboard')).toBeVisible();
+    await expect(page.getByTestId('dashboard-load-time')).toBeVisible();
+    await expect(page.getByTestId('dashboard-load-time')).toContainText('SLA ≤ 3000 ms p95');
     await expect(page.getByTestId('dashboard-filters-card')).toBeVisible();
     await expect(page.getByTestId('dashboard-from-date-filter')).toBeVisible();
     await expect(page.getByTestId('dashboard-to-date-filter')).toBeVisible();
@@ -588,6 +596,8 @@ test.describe('TesyPilot AI platform smoke', () => {
     const apiHealthResponse = await request.get(apiHealthUrl);
     expect(apiHealthResponse.ok()).toBe(true);
     expect(apiHealthResponse.headers()['x-request-id']).toBeTruthy();
+    expect(apiHealthResponse.headers()['strict-transport-security']).toBeTruthy();
+    expect(apiHealthResponse.headers()['x-content-type-options']).toBe('nosniff');
     const apiHealth = await apiHealthResponse.json();
     expect(apiHealth).toMatchObject({
       status: 'ok',
@@ -682,6 +692,36 @@ test.describe('TesyPilot AI platform smoke', () => {
       status: 'ok',
       scriptAvailable: true,
       backupDirWritable: true,
+    });
+
+    const nfrUrl = apiBaseUrl ? `${apiBaseUrl}/api/v1/health/nfr` : '/api/v1/health/nfr';
+    const nfrResponse = await request.get(nfrUrl);
+    expect(nfrResponse.ok()).toBe(true);
+    expect(await nfrResponse.json()).toMatchObject({
+      status: 'ok',
+      security: {
+        requirement: 'NFR-003',
+        status: 'ok',
+        unauthorizedAccessBlocked: true,
+        encryptionAtRest: { enabled: true, algorithm: 'aes-256-gcm', roundTripVerified: true },
+        encryptionInTransit: { hstsEnabled: true, securityHeadersEnabled: true },
+      },
+      webhooks: { requirement: 'NFR-005', slaTargetMs: 5000, asyncProcessing: true },
+      dashboard: { requirement: 'NFR-006', targetP95Ms: 3000, withinSla: true },
+      availability: { requirement: 'NFR-007', targetPercent: 99.5, monthlyErrorBudgetMinutes: 216 },
+    });
+
+    const timingUrl = apiBaseUrl
+      ? `${apiBaseUrl}/api/v1/metrics/dashboard-timing`
+      : '/api/v1/metrics/dashboard-timing';
+    const timingResponse = await request.post(timingUrl, {
+      data: { loadTimeMs: 120, route: '/dashboard' },
+    });
+    expect(timingResponse.status()).toBe(202);
+    expect(await timingResponse.json()).toMatchObject({
+      requirement: 'NFR-006',
+      targetP95Ms: 3000,
+      withinSla: true,
     });
 
     const metricsUrl = apiBaseUrl ? `${apiBaseUrl}/api/v1/metrics` : '/api/v1/metrics';

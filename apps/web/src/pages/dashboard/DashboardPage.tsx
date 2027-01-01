@@ -3,6 +3,7 @@ import type { AuthUser } from '../auth';
 import { listOrganizations, type OrganizationSummary } from '../orgs/orgsApi';
 import {
   fetchDashboardAggregate,
+  reportDashboardTiming,
   type DashboardAggregateResponse,
   type DashboardFilters,
 } from './dashboardApi';
@@ -176,6 +177,7 @@ export function DashboardPage({
   const [data, setData] = useState<DashboardAggregateResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [lastLoadMs, setLastLoadMs] = useState<number | null>(null);
 
   const loadOrgs = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -219,9 +221,17 @@ export function DashboardPage({
       if (!orgId) return;
       setLoading(true);
       setError(null);
+      const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
       try {
         const result = await fetchDashboardAggregate(orgId, activeFilters, signal);
+        const elapsedMs = Math.max(
+          0,
+          Math.round(((typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAt) * 100) /
+            100,
+        );
         setData(result);
+        setLastLoadMs(elapsedMs);
+        void reportDashboardTiming(elapsedMs);
       } catch (err: unknown) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         setError(err instanceof Error ? err.message : 'Unable to load dashboard metrics.');
@@ -413,6 +423,14 @@ export function DashboardPage({
       <div className="module-page-header">
         <div className="hero-badge-row">
           <span className="badge">Module N</span>
+          {lastLoadMs !== null && (
+            <span
+              className={lastLoadMs <= 3000 ? 'status-pill status-pill--ok' : 'status-pill status-pill--error'}
+              data-testid="dashboard-load-time"
+            >
+              {lastLoadMs} ms · SLA ≤ 3000 ms p95
+            </span>
+          )}
           {activeFilterCount > 0 && (
             <span className="status-pill status-pill--ok" data-testid="dashboard-active-filters">
               {activeFilterCount} filter{activeFilterCount === 1 ? '' : 's'} active

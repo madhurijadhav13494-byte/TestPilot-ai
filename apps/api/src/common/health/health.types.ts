@@ -1,8 +1,38 @@
 import type { EnvConfig } from '../config/env.schema';
 import type { SecretsStatusPayload } from '../config/secrets';
 import type { DatabaseHealthStatus } from '../database';
-import type { MonitoringSummaryPayload } from '../monitoring';
+import type {
+  AvailabilitySlaSnapshot,
+  DashboardSlaSnapshot,
+  MonitoringSummaryPayload,
+  WebhookSlaSnapshot,
+} from '../monitoring';
 import type { RbacStatusPayload } from '../rbac';
+
+export interface SourceCodeSecurityStatus {
+  requirement: 'NFR-003';
+  status: 'ok' | 'error';
+  encryptionAtRest: {
+    enabled: boolean;
+    algorithm: 'aes-256-gcm';
+    keySource: 'DATA_ENCRYPTION_KEY' | 'SESSION_SECRET';
+    roundTripVerified: boolean;
+  };
+  encryptionInTransit: {
+    hstsEnabled: boolean;
+    securityHeadersEnabled: boolean;
+    tlsTermination: 'reverse_proxy_or_ingress';
+  };
+  unauthorizedAccessBlocked: boolean;
+}
+
+export interface NfrComplianceStatus {
+  status: 'ok' | 'degraded';
+  security: SourceCodeSecurityStatus;
+  webhooks: WebhookSlaSnapshot;
+  dashboard: DashboardSlaSnapshot;
+  availability: AvailabilitySlaSnapshot;
+}
 
 export interface CacheHealthStatus {
   status: 'ok' | 'error';
@@ -66,4 +96,5 @@ export interface HealthResponse {
     SecretsStatusPayload,
     'status' | 'source' | 'loadedCount' | 'requiredCount' | 'missingRequired'
   >;
+  nfr?: NfrComplianceStatus;
 }

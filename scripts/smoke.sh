@@ -66,6 +66,18 @@ echo "${health_headers}" | grep -qi '^x-request-id:' || {
   echo "FAIL: API health response missing X-Request-Id header: ${health_headers}" >&2
   exit 1
 }
+echo "${health_headers}" | grep -qi '^strict-transport-security:' || {
+  echo "FAIL: API response missing Strict-Transport-Security header (NFR-003): ${health_headers}" >&2
+  exit 1
+}
+echo "${health_headers}" | grep -qi '^x-content-type-options: nosniff' || {
+  echo "FAIL: API response missing X-Content-Type-Options header (NFR-003): ${health_headers}" >&2
+  exit 1
+}
+echo "${health_headers}" | grep -qi '^x-frame-options: DENY' || {
+  echo "FAIL: API response missing X-Frame-Options header (NFR-003): ${health_headers}" >&2
+  exit 1
+}
 
 not_found_resp="$(curl -sS --max-time 10 -w $'\n%{http_code}' "${API_URL%/}/api/v1/smoke-missing-route")"
 not_found_code="$(echo "${not_found_resp}" | tail -n 1)"
@@ -151,6 +163,65 @@ echo "${metrics_body}" | grep -q '"totalRequests":' || {
 prom_body="$(curl -fsS --max-time 10 "${API_URL%/}/api/v1/metrics/prometheus")"
 echo "${prom_body}" | grep -q 'teatpilot_http_requests_total' || {
   echo "FAIL: Prometheus metrics missing teatpilot_http_requests_total: ${prom_body}" >&2
+  exit 1
+}
+echo "${prom_body}" | grep -q 'teatpilot_webhook_ack_sla_target_ms 5000' || {
+  echo "FAIL: Prometheus metrics missing NFR-005 webhook ack SLA target: ${prom_body}" >&2
+  exit 1
+}
+echo "${prom_body}" | grep -q 'teatpilot_dashboard_load_sla_target_ms 3000' || {
+  echo "FAIL: Prometheus metrics missing NFR-006 dashboard load SLA target: ${prom_body}" >&2
+  exit 1
+}
+echo "${prom_body}" | grep -q 'teatpilot_availability_target_percent 99.5' || {
+  echo "FAIL: Prometheus metrics missing NFR-007 availability target: ${prom_body}" >&2
+  exit 1
+}
+
+echo "Checking NFR compliance endpoint at ${API_URL}/api/v1/health/nfr..."
+nfr_body="$(curl -fsS --max-time 10 "${API_URL%/}/api/v1/health/nfr")"
+echo "${nfr_body}" | grep -q '"requirement":"NFR-003"' || {
+  echo "FAIL: NFR endpoint missing NFR-003 security check: ${nfr_body}" >&2
+  exit 1
+}
+echo "${nfr_body}" | grep -q '"algorithm":"aes-256-gcm"' || {
+  echo "FAIL: NFR-003 missing AES-256-GCM encryption at rest: ${nfr_body}" >&2
+  exit 1
+}
+echo "${nfr_body}" | grep -q '"roundTripVerified":true' || {
+  echo "FAIL: NFR-003 encryption round-trip verification failed: ${nfr_body}" >&2
+  exit 1
+}
+echo "${nfr_body}" | grep -q '"requirement":"NFR-005"' || {
+  echo "FAIL: NFR endpoint missing NFR-005 webhook SLA check: ${nfr_body}" >&2
+  exit 1
+}
+echo "${nfr_body}" | grep -q '"requirement":"NFR-006"' || {
+  echo "FAIL: NFR endpoint missing NFR-006 dashboard p95 SLA check: ${nfr_body}" >&2
+  exit 1
+}
+echo "${nfr_body}" | grep -q '"requirement":"NFR-007"' || {
+  echo "FAIL: NFR endpoint missing NFR-007 availability SLA check: ${nfr_body}" >&2
+  exit 1
+}
+echo "${nfr_body}" | grep -q '"targetPercent":99.5' || {
+  echo "FAIL: NFR-007 missing 99.5% monthly availability target: ${nfr_body}" >&2
+  exit 1
+}
+
+echo "Checking dashboard timing endpoint (NFR-006)..."
+timing_resp="$(curl -sS --max-time 10 -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"loadTimeMs":145,"route":"/dashboard"}' \
+  "${WEB_URL%/}/api/v1/metrics/dashboard-timing")"
+timing_code="$(echo "${timing_resp}" | tail -n 1)"
+timing_body="$(echo "${timing_resp}" | sed '$d')"
+if [[ "${timing_code}" != "202" ]]; then
+  echo "FAIL: expected 202 from /api/v1/metrics/dashboard-timing, got ${timing_code}: ${timing_body}" >&2
+  exit 1
+fi
+echo "${timing_body}" | grep -q '"withinSla":true' || {
+  echo "FAIL: dashboard timing response unexpected: ${timing_body}" >&2
   exit 1
 }
 
@@ -245,6 +316,10 @@ echo "${db_body}" | grep -q '0013_reports_and_notifications.sql' || {
 }
 echo "${db_body}" | grep -q '0014_pipeline_runs.sql' || {
   echo "FAIL: pipeline runs migration not applied: ${db_body}" >&2
+  exit 1
+}
+echo "${db_body}" | grep -q '0015_nfr_compliance.sql' || {
+  echo "FAIL: nfr compliance migration not applied: ${db_body}" >&2
   exit 1
 }
 
@@ -632,6 +707,40 @@ wh_dup_body="$(curl -fsS --max-time 10 \
 echo "${wh_dup_body}" | grep -q '"duplicate":true' || {
   rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
   echo "FAIL: duplicate webhook delivery was not marked idempotent: ${wh_dup_body}" >&2
+  exit 1
+}
+
+# NFR-005: Explicit async webhook acknowledgment returns 202 within 5s SLA
+async_wh_delivery_id="smoke-delivery-async-${smoke_nonce}"
+async_wh_resp="$(curl -sS --max-time 10 -w $'\n%{http_code}' \
+  -X POST \
+  -H 'Content-Type: application/json' \
+  -H 'X-GitHub-Event: push' \
+  -H 'X-Webhook-Async: true' \
+  -H "X-GitHub-Delivery: ${async_wh_delivery_id}" \
+  -H "X-Hub-Signature-256: ${webhook_sig}" \
+  --data-raw "${webhook_payload}" \
+  "${WEB_URL%/}/api/v1/webhooks/github")"
+async_wh_code="$(echo "${async_wh_resp}" | tail -n 1)"
+async_wh_body="$(echo "${async_wh_resp}" | sed '$d')"
+if [[ "${async_wh_code}" != "202" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 202 for async webhook delivery (NFR-005), got ${async_wh_code}: ${async_wh_body}" >&2
+  exit 1
+fi
+echo "${async_wh_body}" | grep -q '"processingMode":"async"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: async webhook response missing processingMode async: ${async_wh_body}" >&2
+  exit 1
+}
+echo "${async_wh_body}" | grep -q '"withinSla":true' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: async webhook response missed 5s SLA: ${async_wh_body}" >&2
+  exit 1
+}
+echo "${async_wh_body}" | grep -q '"encryptedAtRest":true' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: webhook payload was not encrypted at rest (NFR-003): ${async_wh_body}" >&2
   exit 1
 }
 

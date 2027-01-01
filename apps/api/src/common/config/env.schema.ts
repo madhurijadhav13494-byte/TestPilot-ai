@@ -52,6 +52,10 @@ export const envSchema = z.object({
   REDIS_URL: urlWithProtocols(['redis:', 'rediss:'], 'REDIS_URL'),
   REDIS_HEALTH_TIMEOUT_MS: z.coerce.number().int().min(100).max(30000).default(2000),
   SESSION_SECRET: z.string().min(32, 'SESSION_SECRET must be at least 32 characters long'),
+  DATA_ENCRYPTION_KEY: z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.string().min(32, 'DATA_ENCRYPTION_KEY must be at least 32 characters long').optional(),
+  ),
   GITHUB_CLIENT_ID: optionalNonEmptyString,
   GITHUB_CLIENT_SECRET: optionalNonEmptyString,
   GITHUB_APP_ID: optionalNonEmptyString,

@@ -8,16 +8,27 @@ import type {
   AlertEvent,
   AlertHook,
   AlertInput,
+  AvailabilitySlaSnapshot,
+  DashboardSlaSnapshot,
   DependencyMetricSnapshot,
   HttpMetricInput,
   MetricsSnapshot,
   MonitoringSummaryPayload,
   RouteMetricSnapshot,
+  SlaSnapshot,
+  WebhookSlaSnapshot,
 } from './monitoring.types';
 
 const MAX_RECENT_ALERTS = 50;
 const MAX_DURATION_SAMPLES = 200;
 const DEPENDENCY_ALERT_THRESHOLD = 3;
+
+export const WEBHOOK_ACK_SLA_MS = 5000;
+export const DASHBOARD_LOAD_SLA_P95_MS = 3000;
+export const MONTHLY_AVAILABILITY_TARGET_PERCENT = 99.5;
+export const AVAILABILITY_WINDOW_DAYS = 30;
+export const MONTHLY_ERROR_BUDGET_MINUTES =
+  AVAILABILITY_WINDOW_DAYS * 24 * 60 * ((100 - MONTHLY_AVAILABILITY_TARGET_PERCENT) / 100);
 
 interface RouteAccumulator {
   count: number;
@@ -51,6 +62,22 @@ export class MetricsService {
   };
   private readonly routes = new Map<string, RouteAccumulator>();
   private readonly dependencies = new Map<string, DependencyMetricSnapshot>();
+
+  private webhookTotalDeliveries = 0;
+  private webhookWithinSla = 0;
+  private webhookViolations = 0;
+  private webhookSumMs = 0;
+  private webhookMaxMs = 0;
+  private readonly webhookSamples: number[] = [];
+
+  private dashboardTotalSamples = 0;
+  private dashboardSumMs = 0;
+  private dashboardMaxMs = 0;
+  private readonly dashboardSamples: number[] = [];
+
+  private availabilityChecks = 0;
+  private availabilitySuccesses = 0;
+  private availabilityFailures = 0;
 
   private readonly alertHooks = new Set<AlertHook>();
   private readonly recentAlerts: AlertEvent[] = [];
@@ -187,6 +214,159 @@ export class MetricsService {
     if (acc.samples.length > MAX_DURATION_SAMPLES) {
       acc.samples.shift();
     }
+
+    if (method === 'GET' && /\/dashboard(?:\/|$)/.test(input.route)) {
+      this.recordDashboardLoad(durationMs);
+    }
+  }
+
+  recordWebhookAck(latencyMs: number): void {
+    const safeMs = Number.isFinite(latencyMs) && latencyMs >= 0 ? Math.round(latencyMs * 100) / 100 : 0;
+    this.webhookTotalDeliveries += 1;
+    this.webhookSumMs += safeMs;
+    this.webhookMaxMs = Math.max(this.webhookMaxMs, safeMs);
+    this.webhookSamples.push(safeMs);
+    if (this.webhookSamples.length > MAX_DURATION_SAMPLES) {
+      this.webhookSamples.shift();
+    }
+
+    if (safeMs <= WEBHOOK_ACK_SLA_MS) {
+      this.webhookWithinSla += 1;
+    } else {
+      this.webhookViolations += 1;
+      this.emitAlert({
+        name: 'webhook_ack_sla_breach',
+        severity: 'warning',
+        source: 'webhook',
+        message: `Webhook acknowledgment (${safeMs}ms) exceeded ${WEBHOOK_ACK_SLA_MS}ms SLA (NFR-005)`,
+        metadata: { latencyMs: safeMs, slaTargetMs: WEBHOOK_ACK_SLA_MS },
+      });
+    }
+  }
+
+  recordDashboardLoad(loadMs: number): void {
+    const safeMs = Number.isFinite(loadMs) && loadMs >= 0 ? Math.round(loadMs * 100) / 100 : 0;
+    this.dashboardTotalSamples += 1;
+    this.dashboardSumMs += safeMs;
+    this.dashboardMaxMs = Math.max(this.dashboardMaxMs, safeMs);
+    this.dashboardSamples.push(safeMs);
+    if (this.dashboardSamples.length > MAX_DURATION_SAMPLES) {
+      this.dashboardSamples.shift();
+    }
+
+    const p95 = calculatePercentile(this.dashboardSamples, 95);
+    if (this.dashboardSamples.length >= 5 && p95 > DASHBOARD_LOAD_SLA_P95_MS) {
+      this.emitAlert({
+        name: 'dashboard_p95_sla_breach',
+        severity: 'warning',
+        source: 'dashboard',
+        message: `Dashboard p95 load time (${p95}ms) exceeded ${DASHBOARD_LOAD_SLA_P95_MS}ms SLA (NFR-006)`,
+        metadata: { p95LoadMs: p95, targetP95Ms: DASHBOARD_LOAD_SLA_P95_MS },
+      });
+    }
+  }
+
+  recordAvailabilityCheck(healthy: boolean): void {
+    this.availabilityChecks += 1;
+    if (healthy) {
+      this.availabilitySuccesses += 1;
+    } else {
+      this.availabilityFailures += 1;
+    }
+  }
+
+  getWebhookSla(): WebhookSlaSnapshot {
+    const p95AckMs = calculatePercentile(this.webhookSamples, 95);
+    const avgAckMs =
+      this.webhookTotalDeliveries === 0
+        ? 0
+        : Math.round((this.webhookSumMs / this.webhookTotalDeliveries) * 100) / 100;
+    return {
+      requirement: 'NFR-005',
+      slaTargetMs: WEBHOOK_ACK_SLA_MS,
+      asyncProcessing: true,
+      totalDeliveries: this.webhookTotalDeliveries,
+      withinSlaCount: this.webhookWithinSla,
+      violations: this.webhookViolations,
+      avgAckMs,
+      p95AckMs,
+      maxAckMs: Math.round(this.webhookMaxMs * 100) / 100,
+      status: this.webhookViolations === 0 && p95AckMs <= WEBHOOK_ACK_SLA_MS ? 'ok' : 'degraded',
+    };
+  }
+
+  getDashboardSla(): DashboardSlaSnapshot {
+    const p95LoadMs = calculatePercentile(this.dashboardSamples, 95);
+    const avgLoadMs =
+      this.dashboardTotalSamples === 0
+        ? 0
+        : Math.round((this.dashboardSumMs / this.dashboardTotalSamples) * 100) / 100;
+    const withinSla = this.dashboardTotalSamples === 0 || p95LoadMs <= DASHBOARD_LOAD_SLA_P95_MS;
+    return {
+      requirement: 'NFR-006',
+      targetP95Ms: DASHBOARD_LOAD_SLA_P95_MS,
+      samples: this.dashboardTotalSamples,
+      avgLoadMs,
+      p95LoadMs,
+      maxLoadMs: Math.round(this.dashboardMaxMs * 100) / 100,
+      withinSla,
+      status: withinSla ? 'ok' : 'degraded',
+    };
+  }
+
+  getAvailabilitySla(dbTotals?: { total: number; successful: number }): AvailabilitySlaSnapshot {
+    const totalChecks = (dbTotals?.total ?? 0) > this.availabilityChecks
+      ? dbTotals!.total
+      : this.availabilityChecks;
+    const successfulChecks = (dbTotals?.total ?? 0) > this.availabilityChecks
+      ? dbTotals!.successful
+      : this.availabilitySuccesses;
+    const failedChecks = Math.max(0, totalChecks - successfulChecks);
+
+    const availabilityPercent =
+      totalChecks === 0
+        ? 100
+        : Math.round((successfulChecks / totalChecks) * 10_000) / 100;
+    const httpAvailabilityPercent =
+      this.totalRequests === 0
+        ? 100
+        : Math.round(((this.totalRequests - this.totalErrors) / this.totalRequests) * 10_000) / 100;
+
+    const allowedFailureFraction = (100 - MONTHLY_AVAILABILITY_TARGET_PERCENT) / 100;
+    const actualFailureFraction = Math.max(0, (100 - availabilityPercent) / 100);
+    const errorBudgetUsedPercent = Math.min(
+      100,
+      Math.round((actualFailureFraction / allowedFailureFraction) * 10_000) / 100,
+    );
+    const errorBudgetRemainingPercent = Math.max(
+      0,
+      Math.round((100 - errorBudgetUsedPercent) * 100) / 100,
+    );
+    const meetsTarget = availabilityPercent >= MONTHLY_AVAILABILITY_TARGET_PERCENT;
+
+    return {
+      requirement: 'NFR-007',
+      targetPercent: MONTHLY_AVAILABILITY_TARGET_PERCENT,
+      windowDays: AVAILABILITY_WINDOW_DAYS,
+      monthlyErrorBudgetMinutes: MONTHLY_ERROR_BUDGET_MINUTES,
+      totalChecks,
+      successfulChecks,
+      failedChecks,
+      availabilityPercent,
+      httpAvailabilityPercent,
+      errorBudgetUsedPercent,
+      errorBudgetRemainingPercent,
+      meetsTarget,
+      status: meetsTarget ? 'ok' : 'degraded',
+    };
+  }
+
+  getSlaSnapshot(dbTotals?: { total: number; successful: number }): SlaSnapshot {
+    return {
+      webhooks: this.getWebhookSla(),
+      dashboard: this.getDashboardSla(),
+      availability: this.getAvailabilitySla(dbTotals),
+    };
   }
 
   recordDependencyCheck(name: string, status: 'ok' | 'error', latencyMs: number, error?: string): void {
@@ -287,6 +467,7 @@ export class MetricsService {
         totalEmitted: this.totalAlertsEmitted,
         recent: this.recentAlerts.slice(0, MAX_RECENT_ALERTS),
       },
+      sla: this.getSlaSnapshot(),
     };
   }
 
@@ -316,6 +497,27 @@ export class MetricsService {
       '# HELP teatpilot_alerts_emitted_total Total alerts emitted by monitoring hooks',
       '# TYPE teatpilot_alerts_emitted_total counter',
       `teatpilot_alerts_emitted_total ${snapshot.alerts.totalEmitted}`,
+      '# HELP teatpilot_webhook_ack_p95_ms Webhook acknowledgment p95 latency in milliseconds (NFR-005)',
+      '# TYPE teatpilot_webhook_ack_p95_ms gauge',
+      `teatpilot_webhook_ack_p95_ms ${snapshot.sla.webhooks.p95AckMs}`,
+      '# HELP teatpilot_webhook_ack_sla_target_ms Webhook acknowledgment SLA target in milliseconds (NFR-005)',
+      '# TYPE teatpilot_webhook_ack_sla_target_ms gauge',
+      `teatpilot_webhook_ack_sla_target_ms ${snapshot.sla.webhooks.slaTargetMs}`,
+      '# HELP teatpilot_webhook_ack_sla_violations_total Webhook acknowledgments exceeding 5s SLA (NFR-005)',
+      '# TYPE teatpilot_webhook_ack_sla_violations_total counter',
+      `teatpilot_webhook_ack_sla_violations_total ${snapshot.sla.webhooks.violations}`,
+      '# HELP teatpilot_dashboard_load_p95_ms Dashboard load p95 latency in milliseconds (NFR-006)',
+      '# TYPE teatpilot_dashboard_load_p95_ms gauge',
+      `teatpilot_dashboard_load_p95_ms ${snapshot.sla.dashboard.p95LoadMs}`,
+      '# HELP teatpilot_dashboard_load_sla_target_ms Dashboard load p95 SLA target in milliseconds (NFR-006)',
+      '# TYPE teatpilot_dashboard_load_sla_target_ms gauge',
+      `teatpilot_dashboard_load_sla_target_ms ${snapshot.sla.dashboard.targetP95Ms}`,
+      '# HELP teatpilot_availability_percent Observed monthly availability percentage (NFR-007)',
+      '# TYPE teatpilot_availability_percent gauge',
+      `teatpilot_availability_percent ${snapshot.sla.availability.availabilityPercent}`,
+      '# HELP teatpilot_availability_target_percent Target monthly availability percentage (NFR-007)',
+      '# TYPE teatpilot_availability_target_percent gauge',
+      `teatpilot_availability_target_percent ${snapshot.sla.availability.targetPercent}`,
     ];
 
     if (Object.keys(snapshot.dependencies).length > 0) {

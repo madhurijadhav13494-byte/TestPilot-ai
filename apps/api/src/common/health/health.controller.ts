@@ -7,6 +7,7 @@ import type {
   CacheHealthStatus,
   DeploymentHealthStatus,
   HealthResponse,
+  NfrComplianceStatus,
   StorageHealthStatus,
 } from './health.types';
 
@@ -58,5 +59,12 @@ export class HealthController {
     const backup = await this.healthService.checkBackup();
     res.status(backup.status === 'ok' ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE);
     return backup;
+  }
+
+  @Get('nfr')
+  async getNfrCompliance(@Res({ passthrough: true }) res: Response): Promise<NfrComplianceStatus> {
+    const nfr = await this.healthService.checkNfrCompliance();
+    res.status(nfr.security.status === 'ok' ? HttpStatus.OK : HttpStatus.SERVICE_UNAVAILABLE);
+    return nfr;
   }
 }

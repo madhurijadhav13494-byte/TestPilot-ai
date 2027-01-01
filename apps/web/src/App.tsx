@@ -317,6 +317,63 @@ interface SecretsStatusSummaryPayload {
   missingRequired: string[];
 }
 
+interface NfrCompliancePayload {
+  status: 'ok' | 'degraded';
+  security: {
+    requirement: 'NFR-003';
+    status: 'ok' | 'error';
+    encryptionAtRest: {
+      enabled: boolean;
+      algorithm: string;
+      keySource: string;
+      roundTripVerified: boolean;
+    };
+    encryptionInTransit: {
+      hstsEnabled: boolean;
+      securityHeadersEnabled: boolean;
+      tlsTermination: string;
+    };
+    unauthorizedAccessBlocked: boolean;
+  };
+  webhooks: {
+    requirement: 'NFR-005';
+    slaTargetMs: number;
+    asyncProcessing: boolean;
+    totalDeliveries: number;
+    withinSlaCount: number;
+    violations: number;
+    avgAckMs: number;
+    p95AckMs: number;
+    maxAckMs: number;
+    status: 'ok' | 'degraded';
+  };
+  dashboard: {
+    requirement: 'NFR-006';
+    targetP95Ms: number;
+    samples: number;
+    avgLoadMs: number;
+    p95LoadMs: number;
+    maxLoadMs: number;
+    withinSla: boolean;
+    status: 'ok' | 'degraded';
+  };
+  availability: {
+    requirement: 'NFR-007';
+    targetPercent: number;
+    windowDays: number;
+    monthlyErrorBudgetMinutes: number;
+    totalChecks: number;
+    successfulChecks: number;
+    failedChecks: number;
+    availabilityPercent: number;
+    httpAvailabilityPercent: number;
+    errorBudgetUsedPercent: number;
+    errorBudgetRemainingPercent: number;
+    meetsTarget: boolean;
+    status: 'ok' | 'degraded';
+  };
+}
+
 interface ApiHealthPayload {
   status?: 'ok' | 'error';
   service?: string;
@@ -331,6 +388,7 @@ interface ApiHealthPayload {
   rbac?: RbacStatusPayload;
   monitoring?: MonitoringSummaryPayload;
   secrets?: SecretsStatusSummaryPayload;
+  nfr?: NfrCompliancePayload;
 }
 
 const THEME_STORAGE_KEY = 'tesypilot-theme';
@@ -2004,6 +2062,70 @@ export function App() {
                         <dd data-testid="secrets-status">
                           {health?.secrets
                             ? `${health.secrets.loadedCount} loaded (${health.secrets.status})`
+                            : '—'}
+                        </dd>
+                      </div>
+                    </dl>
+                  </article>
+
+                  <article className="status-card" data-testid="nfr-status-card">
+                    <div className="status-card-header">
+                      <h3 className="feature-card-title">NFR &amp; SLA Compliance</h3>
+                      <span
+                        className={pillClass(
+                          apiStatus === 'loading'
+                            ? 'loading'
+                            : health?.nfr?.status === 'ok'
+                              ? 'ok'
+                              : health?.nfr
+                                ? 'warn'
+                                : 'loading',
+                        )}
+                        data-testid="nfr-status"
+                      >
+                        {apiStatus === 'loading'
+                          ? 'Checking...'
+                          : health?.nfr?.status === 'ok'
+                            ? 'Meeting SLAs'
+                            : health?.nfr
+                              ? 'Degraded'
+                              : 'Unavailable'}
+                      </span>
+                    </div>
+                    <dl className="status-meta">
+                      <div className="status-meta-row">
+                        <dt>Source Code Security (NFR-003)</dt>
+                        <dd data-testid="nfr-003-status">
+                          {health?.nfr
+                            ? health.nfr.security.encryptionAtRest.enabled &&
+                              health.nfr.security.encryptionInTransit.hstsEnabled &&
+                              health.nfr.security.unauthorizedAccessBlocked
+                              ? `${health.nfr.security.encryptionAtRest.algorithm.toUpperCase()} + HSTS + RBAC`
+                              : 'Check failed'
+                            : '—'}
+                        </dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Webhook Async Ack (NFR-005)</dt>
+                        <dd data-testid="nfr-005-status">
+                          {health?.nfr
+                            ? `${health.nfr.webhooks.p95AckMs} ms p95 / ≤ ${health.nfr.webhooks.slaTargetMs} ms (${health.nfr.webhooks.status})`
+                            : '—'}
+                        </dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Dashboard Load (NFR-006)</dt>
+                        <dd data-testid="nfr-006-status">
+                          {health?.nfr
+                            ? `${health.nfr.dashboard.p95LoadMs} ms p95 / ≤ ${health.nfr.dashboard.targetP95Ms} ms (${health.nfr.dashboard.withinSla ? 'ok' : 'degraded'})`
+                            : '—'}
+                        </dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Monthly Availability (NFR-007)</dt>
+                        <dd data-testid="nfr-007-status">
+                          {health?.nfr
+                            ? `${health.nfr.availability.availabilityPercent}% / ≥ ${health.nfr.availability.targetPercent}% (${health.nfr.availability.monthlyErrorBudgetMinutes}m budget)`
                             : '—'}
                         </dd>
                       </div>

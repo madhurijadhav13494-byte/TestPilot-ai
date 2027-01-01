@@ -4,6 +4,7 @@ import { access, mkdir, readdir, readFile, stat, unlink, writeFile } from 'node:
 import { join, resolve } from 'node:path';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { ENCRYPTION_ALGORITHM, verifyEncryptionRoundTrip } from '../config/encryption.util';
 import type { EnvConfig } from '../config/env.schema';
 import { SecretsService } from '../config/secrets';
 import { DatabaseHealthStatus, DatabaseService } from '../database';
@@ -15,6 +16,8 @@ import type {
   CacheHealthStatus,
   DeploymentHealthStatus,
   HealthResponse,
+  NfrComplianceStatus,
+  SourceCodeSecurityStatus,
   StorageHealthStatus,
 } from './health.types';
 import { checkRedisHealth } from './redis-health.util';
@@ -265,7 +268,102 @@ export class HealthService {
     return status;
   }
 
+  private checkSourceCodeSecurity(): SourceCodeSecurityStatus {
+    const dedicatedKey = this.config.get('DATA_ENCRYPTION_KEY', { infer: true });
+    const sessionSecret = this.config.get('SESSION_SECRET', { infer: true });
+    const keySource: 'DATA_ENCRYPTION_KEY' | 'SESSION_SECRET' = dedicatedKey
+      ? 'DATA_ENCRYPTION_KEY'
+      : 'SESSION_SECRET';
+    const keyMaterial = dedicatedKey ?? sessionSecret;
+
+    let roundTripVerified = false;
+    try {
+      roundTripVerified = Boolean(keyMaterial) && verifyEncryptionRoundTrip(keyMaterial);
+    } catch {
+      roundTripVerified = false;
+    }
+
+    const rbacStatus = this.rbac.getStatus();
+    const unauthorizedAccessBlocked = rbacStatus.tenantIsolationEnforced === true;
+    const ok = roundTripVerified && unauthorizedAccessBlocked;
+
+    return {
+      requirement: 'NFR-003',
+      status: ok ? 'ok' : 'error',
+      encryptionAtRest: {
+        enabled: roundTripVerified,
+        algorithm: ENCRYPTION_ALGORITHM,
+        keySource,
+        roundTripVerified,
+      },
+      encryptionInTransit: {
+        hstsEnabled: true,
+        securityHeadersEnabled: true,
+        tlsTermination: 'reverse_proxy_or_ingress',
+      },
+      unauthorizedAccessBlocked,
+    };
+  }
+
+  private async queryAvailabilityTotals(): Promise<{ total: number; successful: number } | undefined> {
+    if (typeof this.database?.query !== 'function') {
+      return undefined;
+    }
+    try {
+      const res = await this.database.query<{ total: string | number; successful: string | number }>(
+        `SELECT COUNT(*) AS total,
+                COUNT(*) FILTER (WHERE status = 'ok') AS successful
+         FROM availability_probes
+         WHERE recorded_at >= NOW() - INTERVAL '30 days'`,
+      );
+      const row = res.rows[0];
+      if (!row) return undefined;
+      return {
+        total: Number(row.total) || 0,
+        successful: Number(row.successful) || 0,
+      };
+    } catch {
+      return undefined;
+    }
+  }
+
+  private async recordAvailabilityProbe(healthy: boolean, latencyMs: number): Promise<void> {
+    this.metrics.recordAvailabilityCheck(healthy);
+    if (typeof this.database?.query !== 'function') {
+      return;
+    }
+    try {
+      await this.database.query(
+        `INSERT INTO availability_probes (service, status, latency_ms)
+         VALUES ('api', $1, $2)`,
+        [healthy ? 'ok' : 'error', latencyMs],
+      );
+    } catch {
+      // Non-fatal: in-memory metrics continue tracking availability if DB write is unavailable.
+    }
+  }
+
+  async checkNfrCompliance(): Promise<NfrComplianceStatus> {
+    const security = this.checkSourceCodeSecurity();
+    const dbTotals = await this.queryAvailabilityTotals();
+    const sla = this.metrics.getSlaSnapshot(dbTotals);
+    const allOk =
+      security.status === 'ok' &&
+      sla.webhooks.status === 'ok' &&
+      sla.dashboard.status === 'ok' &&
+      sla.availability.status === 'ok';
+
+    return {
+      status: allOk ? 'ok' : 'degraded',
+      security,
+      webhooks: sla.webhooks,
+      dashboard: sla.dashboard,
+      availability: sla.availability,
+    };
+  }
+
   async getHealth(): Promise<HealthResponse> {
+    const startedAt = Date.now();
     const [database, cache, storage, deployment, backup] = await Promise.all([
       this.checkDatabase(),
       this.checkCache(),
@@ -283,6 +381,14 @@ export class HealthService {
       deployment.status === 'ok' &&
       backup.status === 'ok' &&
       secretsStatus.status === 'ok';
+
+    if (database.status === 'ok') {
+      await this.recordAvailabilityProbe(healthy, Date.now() - startedAt);
+    } else {
+      this.metrics.recordAvailabilityCheck(false);
+    }
+
+    const nfr = await this.checkNfrCompliance();
 
     return {
       status: healthy ? 'ok' : 'error',
@@ -304,6 +410,7 @@ export class HealthService {
         requiredCount: secretsStatus.requiredCount,
         missingRequired: secretsStatus.missingRequired,
       },
+      nfr,
     };
   }
 }

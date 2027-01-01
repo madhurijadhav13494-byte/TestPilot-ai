@@ -603,7 +603,7 @@ describe('GitHub integration, webhooks, sync & isolation (T030-T035)', () => {
     expect(updated.selectedBranches).toEqual(['main', 'staging', 'release']);
   });
 
-  it('verifies HMAC-SHA256 webhook signatures, fails closed, and enforces delivery idempotency (T033)', async () => {
+  it('verifies HMAC-SHA256 webhook signatures, fails closed, encrypts payloads, and enforces async ack SLA (T033, NFR-003, NFR-005)', async () => {
     const db = createFakeGithubDb();
     const sync = new GithubSyncService();
 
@@ -677,7 +677,33 @@ describe('GitHub integration, webhooks, sync & isolation (T030-T035)', () => {
     expect(first.branch).toBe('develop');
     expect(first.changedFilesCount).toBe(3);
     expect(first.commitsCount).toBe(1);
-    expect(db.events.some((e) => e.delivery_id === 'delivery-push-1')).toBe(true);
+    expect(first.encryptedAtRest).toBe(true);
+    expect(first.ackSlaMs).toBe(5000);
+    expect(first.withinSla).toBe(true);
+    expect(typeof first.ackLatencyMs).toBe('number');
+    const storedEvent = db.events.find((e) => e.delivery_id === 'delivery-push-1');
+    expect(storedEvent).toBeDefined();
+    expect(storedEvent?.payload).toMatchObject({ encrypted: true, algorithm: 'aes-256-gcm' });
+    expect(JSON.stringify(storedEvent?.payload)).not.toContain('feat: add auth checks');
+
+    // Explicit async mode acknowledges immediately with status 'accepted' and runs hooks asynchronously
+    const hookFn = vi.fn(async () => ({ pipelineRunId: 'async-run-1', pipelineStatus: 'queued' }));
+    svc.registerEventHook(hookFn);
+    const asyncPayload = { ...payload, after: 'async1234567890' };
+    const asyncRaw = Buffer.from(JSON.stringify(asyncPayload), 'utf8');
+    const asyncSig = computeGithubWebhookSignature(asyncRaw, WEBHOOK_SECRET);
+    const asyncRes = await svc.handleWebhook(asyncRaw, asyncPayload, {
+      eventType: 'push',
+      deliveryId: 'delivery-push-async-1',
+      signature256: asyncSig,
+      asyncMode: 'true',
+    });
+    expect(asyncRes.status).toBe('accepted');
+    expect(asyncRes.processingMode).toBe('async');
+    expect(asyncRes.withinSla).toBe(true);
+    expect(asyncRes.ackLatencyMs).toBeLessThan(5000);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(hookFn).toHaveBeenCalledTimes(1);
 
     // Replay of same delivery ID is idempotent
     const second = await svc.handleWebhook(rawBody, payload, {

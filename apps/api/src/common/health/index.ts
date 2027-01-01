@@ -8,5 +8,7 @@ export type {
   CacheHealthStatus,
   DeploymentHealthStatus,
   HealthResponse,
+  NfrComplianceStatus,
+  SourceCodeSecurityStatus,
   StorageHealthStatus,
 } from './health.types';

@@ -347,5 +347,83 @@ describe('HealthModule', () => {
     expect(health.storage.status).toBe('ok');
     expect(health.deployment.status).toBe('ok');
     expect(health.backup.status).toBe('ok');
+    expect(health.nfr).toBeDefined();
+    expect(health.nfr?.security.status).toBe('ok');
+    expect(health.nfr?.availability.targetPercent).toBe(99.5);
+  });
+
+  it('reports NFR-003, NFR-005, NFR-006, and NFR-007 compliance using stored availability probes', async () => {
+    const config = new ConfigService<EnvConfig, true>({
+      NODE_ENV: 'test',
+      REDIS_URL: 'redis://127.0.0.1:6379',
+      REDIS_HEALTH_TIMEOUT_MS: 500,
+      DATABASE_URL: 'postgresql://teatpilot:teatpilot@localhost:5432/teatpilot',
+      SESSION_SECRET: 'a-very-secure-session-secret-with-at-least-32-chars',
+      DATA_ENCRYPTION_KEY: 'dedicated-data-encryption-key-at-least-32-chars-01',
+      ARTIFACTS_DIR: tempDir,
+      BACKUP_DIR: join(tempDir, 'backups'),
+      BACKUP_RETENTION_DAYS: 14,
+    } as EnvConfig);
+    const database = {
+      checkHealth: vi.fn(async () => healthyDatabase),
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes('FROM availability_probes')) {
+          return { rows: [{ total: '200', successful: '200' }] };
+        }
+        return { rows: [] };
+      }),
+    } as unknown as DatabaseService;
+    const rbac = {
+      getStatus: vi.fn(() => rbacStatus),
+    } as unknown as RbacService;
+    const metrics = new MetricsService();
+    metrics.recordWebhookAck(30);
+    metrics.recordDashboardLoad(210);
+
+    const controller = new HealthController(
+      new HealthService(config, database, rbac, metrics, new SecretsService(config)),
+    );
+    const res = createMockResponse();
+    const nfr = await controller.getNfrCompliance(res);
+
+    expect(res.status).toHaveBeenCalledWith(HttpStatus.OK);
+    expect(nfr.status).toBe('ok');
+    expect(nfr.security).toMatchObject({
+      requirement: 'NFR-003',
+      status: 'ok',
+      unauthorizedAccessBlocked: true,
+      encryptionAtRest: {
+        enabled: true,
+        algorithm: 'aes-256-gcm',
+        keySource: 'DATA_ENCRYPTION_KEY',
+        roundTripVerified: true,
+      },
+      encryptionInTransit: {
+        hstsEnabled: true,
+        securityHeadersEnabled: true,
+      },
+    });
+    expect(nfr.webhooks).toMatchObject({
+      requirement: 'NFR-005',
+      slaTargetMs: 5000,
+      totalDeliveries: 1,
+      status: 'ok',
+    });
+    expect(nfr.dashboard).toMatchObject({
+      requirement: 'NFR-006',
+      targetP95Ms: 3000,
+      samples: 1,
+      withinSla: true,
+      status: 'ok',
+    });
+    expect(nfr.availability).toMatchObject({
+      requirement: 'NFR-007',
+      targetPercent: 99.5,
+      totalChecks: 200,
+      successfulChecks: 200,
+      availabilityPercent: 100,
+      meetsTarget: true,
+      status: 'ok',
+    });
   });
 });

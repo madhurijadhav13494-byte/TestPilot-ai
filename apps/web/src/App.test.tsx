@@ -111,6 +111,62 @@ const healthyPayload = {
     requiredCount: 3,
     missingRequired: [],
   },
+  nfr: {
+    status: 'ok',
+    security: {
+      requirement: 'NFR-003',
+      status: 'ok',
+      encryptionAtRest: {
+        enabled: true,
+        algorithm: 'aes-256-gcm',
+        keySource: 'DATA_ENCRYPTION_KEY',
+        roundTripVerified: true,
+      },
+      encryptionInTransit: {
+        hstsEnabled: true,
+        securityHeadersEnabled: true,
+        tlsTermination: 'reverse_proxy_or_ingress',
+      },
+      unauthorizedAccessBlocked: true,
+    },
+    webhooks: {
+      requirement: 'NFR-005',
+      slaTargetMs: 5000,
+      asyncProcessing: true,
+      totalDeliveries: 3,
+      withinSlaCount: 3,
+      violations: 0,
+      avgAckMs: 28,
+      p95AckMs: 42,
+      maxAckMs: 45,
+      status: 'ok',
+    },
+    dashboard: {
+      requirement: 'NFR-006',
+      targetP95Ms: 3000,
+      samples: 5,
+      avgLoadMs: 140,
+      p95LoadMs: 220,
+      maxLoadMs: 250,
+      withinSla: true,
+      status: 'ok',
+    },
+    availability: {
+      requirement: 'NFR-007',
+      targetPercent: 99.5,
+      windowDays: 30,
+      monthlyErrorBudgetMinutes: 216,
+      totalChecks: 100,
+      successfulChecks: 100,
+      failedChecks: 0,
+      availabilityPercent: 100,
+      httpAvailabilityPercent: 100,
+      errorBudgetUsedPercent: 0,
+      errorBudgetRemainingPercent: 100,
+      meetsTarget: true,
+      status: 'ok',
+    },
+  },
 };
 
 const sessionPayload = {
@@ -248,6 +304,12 @@ describe('App', () => {
       expect(screen.getByTestId('deployment-environments')).toHaveTextContent(
         'dev, staging, production',
       );
+      expect(screen.getByTestId('nfr-status-card')).toBeInTheDocument();
+      expect(screen.getByTestId('nfr-status')).toHaveTextContent('Meeting SLAs');
+      expect(screen.getByTestId('nfr-003-status')).toHaveTextContent('AES-256-GCM + HSTS + RBAC');
+      expect(screen.getByTestId('nfr-005-status')).toHaveTextContent('42 ms p95 / ≤ 5000 ms (ok)');
+      expect(screen.getByTestId('nfr-006-status')).toHaveTextContent('220 ms p95 / ≤ 3000 ms (ok)');
+      expect(screen.getByTestId('nfr-007-status')).toHaveTextContent('100% / ≥ 99.5% (216m budget)');
       expect(screen.getByTestId('deployment-pipeline-file')).toHaveTextContent(
         '.github/workflows/deploy.yml',
       );

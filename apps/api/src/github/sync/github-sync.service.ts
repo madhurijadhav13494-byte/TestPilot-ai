@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { ENCRYPTION_ALGORITHM, encryptPayload } from '../../common/config/encryption.util';
 import type { ReleasableClient } from '../../common/database';
 import type { RepositoryEventType, SyncedCommitSummary } from '../github.types';
 
@@ -209,10 +210,12 @@ export class GithubSyncService {
     deliveryId: string,
     parsed: ParsedWebhookEvent,
     rawPayload: unknown,
+    encryptionKey?: string,
   ): Promise<{
     organizationId: string;
     repositoryId: string;
     eventId: string | null;
+    encryptedAtRest: boolean;
   } | null> {
     if (!parsed.repoFullName && !parsed.githubRepoId) {
       return null;
@@ -233,6 +236,21 @@ export class GithubSyncService {
       return null;
     }
 
+    const serializedRawPayload = JSON.stringify(rawPayload ?? {});
+    const encryptedAtRest = Boolean(encryptionKey && encryptionKey.trim().length >= 16);
+    const payloadEncrypted = encryptedAtRest
+      ? encryptPayload(serializedRawPayload, encryptionKey!)
+      : null;
+    // NFR-003: Avoid storing raw source code / commit payloads in plaintext when encrypted at rest.
+    const storedPayloadJson = encryptedAtRest
+      ? JSON.stringify({
+          encrypted: true,
+          algorithm: ENCRYPTION_ALGORITHM,
+          eventType: parsed.eventType,
+          repository: parsed.repoFullName,
+        })
+      : serializedRawPayload;
+
     const inserted = await client.query<{ id: string }>(
       `INSERT INTO repository_events (
          organization_id,
@@ -248,9 +266,10 @@ export class GithubSyncService {
          pr_title,
          changed_files,
          commits,
-         payload
+         payload,
+         payload_encrypted
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13::jsonb, $14::jsonb)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13::jsonb, $14::jsonb, $15)
        ON CONFLICT (delivery_id, repository_id) DO NOTHING
        RETURNING id`,
       [
@@ -267,7 +286,8 @@ export class GithubSyncService {
         parsed.prTitle,
         JSON.stringify(parsed.changedFiles),
         JSON.stringify(parsed.commits),
-        JSON.stringify(rawPayload ?? {}),
+        storedPayloadJson,
+        payloadEncrypted,
       ],
     );
 
@@ -284,6 +304,7 @@ export class GithubSyncService {
       organizationId: repo.organization_id,
       repositoryId: repo.id,
       eventId: inserted.rows[0]?.id ?? null,
+      encryptedAtRest,
     };
   }
 }

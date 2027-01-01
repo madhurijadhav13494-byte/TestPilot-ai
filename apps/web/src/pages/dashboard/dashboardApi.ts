@@ -350,3 +350,16 @@ export async function fetchDashboardAggregate(
   if (!res.ok) throw await parseError(res, 'Unable to load dashboard metrics.');
   return (await res.json()) as DashboardAggregateResponse;
 }
+
+export async function reportDashboardTiming(loadTimeMs: number): Promise<void> {
+  if (!Number.isFinite(loadTimeMs) || loadTimeMs < 0) return;
+  try {
+    await fetch('/api/v1/metrics/dashboard-timing', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ loadTimeMs: Math.round(loadTimeMs * 100) / 100, route: '/dashboard' }),
+    });
+  } catch {
+    // Non-blocking telemetry: ignore transient network errors.
+  }
+}

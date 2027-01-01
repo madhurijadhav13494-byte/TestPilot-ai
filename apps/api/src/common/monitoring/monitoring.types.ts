@@ -41,6 +41,62 @@ export interface DependencyMetricSnapshot {
   lastCheckedAt: string;
 }
 
+export interface MonitoringSummaryPayload {
+  status: 'ok';
+  totalRequests: number;
+  totalErrors: number;
+  errorRatePercent: number;
+  activeAlerts: number;
+  registeredHooks: number;
+  uptimeSeconds: number;
+}
+
+export interface WebhookSlaSnapshot {
+  requirement: 'NFR-005';
+  slaTargetMs: number;
+  asyncProcessing: true;
+  totalDeliveries: number;
+  withinSlaCount: number;
+  violations: number;
+  avgAckMs: number;
+  p95AckMs: number;
+  maxAckMs: number;
+  status: 'ok' | 'degraded';
+}
+
+export interface DashboardSlaSnapshot {
+  requirement: 'NFR-006';
+  targetP95Ms: number;
+  samples: number;
+  avgLoadMs: number;
+  p95LoadMs: number;
+  maxLoadMs: number;
+  withinSla: boolean;
+  status: 'ok' | 'degraded';
+}
+
+export interface AvailabilitySlaSnapshot {
+  requirement: 'NFR-007';
+  targetPercent: number;
+  windowDays: number;
+  monthlyErrorBudgetMinutes: number;
+  totalChecks: number;
+  successfulChecks: number;
+  failedChecks: number;
+  availabilityPercent: number;
+  httpAvailabilityPercent: number;
+  errorBudgetUsedPercent: number;
+  errorBudgetRemainingPercent: number;
+  meetsTarget: boolean;
+  status: 'ok' | 'degraded';
+}
+
+export interface SlaSnapshot {
+  webhooks: WebhookSlaSnapshot;
+  dashboard: DashboardSlaSnapshot;
+  availability: AvailabilitySlaSnapshot;
+}
+
 export interface MetricsSnapshot {
   status: 'ok';
   startedAt: string;
@@ -69,14 +125,5 @@ export interface MetricsSnapshot {
     totalEmitted: number;
     recent: AlertEvent[];
   };
-}
-
-export interface MonitoringSummaryPayload {
-  status: 'ok';
-  totalRequests: number;
-  totalErrors: number;
-  errorRatePercent: number;
-  activeAlerts: number;
-  registeredHooks: number;
-  uptimeSeconds: number;
+  sla: SlaSnapshot;
 }

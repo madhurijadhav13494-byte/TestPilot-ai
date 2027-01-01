@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { REDACTED_VALUE } from '../config/secrets';
 import { MetricsService } from './metrics.service';
 import { MonitoringController } from './monitoring.controller';
@@ -75,5 +76,83 @@ describe('MetricsService & MonitoringController', () => {
       message: 'Should not reach unsubscribed hook',
     });
     expect(hook).toHaveBeenCalledTimes(2);
+  });
+
+  it('tracks NFR-005 webhook ack SLA, NFR-006 dashboard p95 SLA, and NFR-007 99.5% availability', () => {
+    const metrics = new MetricsService();
+    const controller = new MonitoringController(metrics);
+    const alertHook = vi.fn();
+    metrics.registerAlertHook(alertHook);
+
+    // NFR-005: webhook ack SLA (<= 5000ms)
+    metrics.recordWebhookAck(45);
+    metrics.recordWebhookAck(120);
+    expect(metrics.getWebhookSla()).toMatchObject({
+      requirement: 'NFR-005',
+      slaTargetMs: 5000,
+      asyncProcessing: true,
+      totalDeliveries: 2,
+      withinSlaCount: 2,
+      violations: 0,
+      status: 'ok',
+    });
+
+    metrics.recordWebhookAck(5400);
+    expect(metrics.getWebhookSla()).toMatchObject({
+      totalDeliveries: 3,
+      withinSlaCount: 2,
+      violations: 1,
+      status: 'degraded',
+    });
+    expect(alertHook).toHaveBeenCalledWith(
+      expect.objectContaining({ name: 'webhook_ack_sla_breach' }),
+    );
+
+    // NFR-006: dashboard load p95 SLA (<= 3000ms)
+    metrics.recordHttpRequest({
+      method: 'GET',
+      route: '/api/v1/orgs/:id/dashboard',
+      statusCode: 200,
+      durationMs: 180,
+    });
+    const timingRes = controller.recordDashboardTiming({ loadTimeMs: 420, route: '/dashboard' });
+    expect(timingRes).toMatchObject({
+      requirement: 'NFR-006',
+      targetP95Ms: 3000,
+      samples: 2,
+      withinSla: true,
+      status: 'ok',
+    });
+    expect(() => controller.recordDashboardTiming({ loadTimeMs: -1 })).toThrow(
+      BadRequestException,
+    );
+
+    // NFR-007: 99.5% monthly availability target with 216m error budget
+    for (let i = 0; i < 199; i += 1) {
+      metrics.recordAvailabilityCheck(true);
+    }
+    metrics.recordAvailabilityCheck(false);
+    expect(metrics.getAvailabilitySla()).toMatchObject({
+      requirement: 'NFR-007',
+      targetPercent: 99.5,
+      monthlyErrorBudgetMinutes: 216,
+      totalChecks: 200,
+      successfulChecks: 199,
+      failedChecks: 1,
+      availabilityPercent: 99.5,
+      meetsTarget: true,
+      status: 'ok',
+    });
+
+    // Existing DB totals supersede lower in-memory counts
+    const dbBacked = metrics.getAvailabilitySla({ total: 1000, successful: 990 });
+    expect(dbBacked.availabilityPercent).toBe(99);
+    expect(dbBacked.meetsTarget).toBe(false);
+    expect(dbBacked.status).toBe('degraded');
+
+    const prom = controller.getPrometheusMetrics();
+    expect(prom).toContain('teatpilot_webhook_ack_sla_target_ms 5000');
+    expect(prom).toContain('teatpilot_dashboard_load_sla_target_ms 3000');
+    expect(prom).toContain('teatpilot_availability_target_percent 99.5');
   });
 });
