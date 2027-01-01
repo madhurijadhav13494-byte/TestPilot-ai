@@ -149,7 +149,13 @@ export class CoverageService {
         uncoveredFunctions: f.uncoveredFunctions,
       }));
     } else if (input.payload) {
-      const result = parseCoveragePayload(input.payload, input.format ?? input.formatHint);
+      let result: ReturnType<typeof parseCoveragePayload>;
+      try {
+        result = parseCoveragePayload(input.payload, input.format ?? input.formatHint);
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : 'Invalid coverage report payload.';
+        throw new BadRequestException(`Failed to parse coverage payload: ${message}`);
+      }
       adapterId = result.adapterId;
       fileCoverages = result.files;
     } else {
@@ -168,10 +174,16 @@ export class CoverageService {
           'Provide a coverage payload, structured files array, or attach a coverage artifact to this execution.',
         );
       }
-      const result = parseCoveragePayload(
-        artifactContent,
-        input.format ?? input.formatHint ?? execution.framework,
-      );
+      let result: ReturnType<typeof parseCoveragePayload>;
+      try {
+        result = parseCoveragePayload(
+          artifactContent,
+          input.format ?? input.formatHint ?? execution.framework,
+        );
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : 'Invalid coverage artifact payload.';
+        throw new BadRequestException(`Failed to parse coverage artifact: ${message}`);
+      }
       adapterId = result.adapterId;
       fileCoverages = result.files;
     }

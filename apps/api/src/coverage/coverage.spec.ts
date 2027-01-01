@@ -1,4 +1,4 @@
-import { ForbiddenException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { QueryResult, QueryResultRow } from 'pg';
 import type { DatabaseService } from '../common/database';
 import { OrganizationsService } from '../organizations';
@@ -225,5 +225,18 @@ describe('Coverage module (T100-T102)', () => {
     await expect(service.getRepositoryCoverage(USER_OUTSIDER, REPO_A)).rejects.toBeInstanceOf(
       NotFoundException,
     );
+  });
+
+  it('rejects malformed coverage payloads with BadRequestException instead of throwing raw syntax errors', async () => {
+    const fakeDb = createFakeCoverageDb();
+    const orgs = new OrganizationsService(fakeDb as unknown as DatabaseService);
+    const service = new CoverageService(fakeDb as unknown as DatabaseService, orgs);
+
+    await expect(
+      service.ingestCoverage(USER_ADMIN, EXEC_1, {
+        format: 'coverage-py',
+        payload: '{not valid json',
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 });

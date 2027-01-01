@@ -295,12 +295,68 @@ test.describe('TesyPilot AI platform smoke', () => {
     await expect(page.getByTestId('e2e-scenarios-list')).toBeVisible();
     await expect(page.getByTestId('e2e-artifacts-panel')).toBeVisible();
 
-    // Navigate to Coverage from sidebar and verify controls/scorecard workspace
+    // Navigate to Coverage from sidebar and verify collection, trends, comparison, uncovered code, reports, and scorecard
     await page.getByTestId('sidebar-link-coverage').click();
     await expect(page).toHaveURL(/\/coverage$/);
     await expect(page.getByTestId('module-page-coverage')).toBeVisible();
     await expect(page.getByTestId('coverage-controls-card')).toBeVisible();
-    await expect(page.getByTestId('submit-coverage-button')).toBeVisible();
+    await expect(page.getByTestId('submit-coverage-button')).toBeEnabled();
+
+    await page.getByTestId('coverage-format-select').selectOption('coverage-py');
+    await page.getByTestId('coverage-commit-sha-input').fill('e2e-sha-1');
+    await page.getByTestId('coverage-payload-input').fill(
+      JSON.stringify({
+        files: {
+          'src/billing/calc.py': {
+            executed_lines: [1, 2, 3],
+            missing_lines: [4, 5],
+            executed_branches: [[2, 3]],
+            missing_branches: [[2, 4]],
+            functions: {
+              charge: { executed_lines: [1, 2], missing_lines: [] },
+              refund: { executed_lines: [], missing_lines: [4, 5] },
+            },
+          },
+        },
+      }),
+    );
+    await page.getByTestId('submit-coverage-button').click();
+    await expect(page.getByTestId('coverage-scorecard-card')).toBeVisible();
+    await expect(page.getByTestId('coverage-disclaimer')).toContainText(
+      'never used as the sole measure',
+    );
+    await expect(page.getByTestId('coverage-recommendations-list')).toBeVisible();
+    await expect(page.getByTestId('coverage-metrics-card')).toBeVisible();
+    await expect(page.getByTestId('coverage-uncovered-list')).toContainText('src/billing/calc.py');
+    await expect(page.getByTestId('coverage-modules-card')).toContainText('src/billing');
+
+    await page.getByTestId('coverage-format-select').selectOption('coverage-py');
+    await page.getByTestId('coverage-commit-sha-input').fill('e2e-sha-2');
+    await page.getByTestId('coverage-payload-input').fill(
+      JSON.stringify({
+        files: {
+          'src/billing/calc.py': {
+            executed_lines: [1, 2, 3, 4],
+            missing_lines: [5],
+            executed_branches: [
+              [2, 3],
+              [2, 4],
+            ],
+            missing_branches: [],
+            functions: {
+              charge: { executed_lines: [1, 2], missing_lines: [] },
+              refund: { executed_lines: [4], missing_lines: [5] },
+            },
+          },
+        },
+      }),
+    );
+    await page.getByTestId('submit-coverage-button').click();
+    await expect(page.getByTestId('coverage-comparison-card')).toBeVisible();
+    await expect(page.getByTestId('coverage-comparison-direction')).toContainText('improved');
+    await expect(page.getByTestId('coverage-trends-card')).toContainText('e2e-sha-1');
+    await expect(page.getByTestId('coverage-trends-card')).toContainText('e2e-sha-2');
+    await expect(page.getByTestId('coverage-reports-card')).toContainText('e2e-sha-2');
 
     // Navigate to Test Repair from sidebar and verify diagnosis/approve controls
     await page.getByTestId('sidebar-link-test-repair').click();

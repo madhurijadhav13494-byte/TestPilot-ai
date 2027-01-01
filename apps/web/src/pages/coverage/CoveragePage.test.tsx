@@ -28,18 +28,40 @@ const mockCoverage = {
       module: { total: 1, covered: 1, percent: 100 },
       overallPercent: 84.5,
     },
-    modules: [],
+    modules: [
+      {
+        module: 'src/cart',
+        filesCount: 2,
+        line: { total: 10, covered: 8, percent: 80 },
+        branch: { total: 4, covered: 3, percent: 75 },
+        function: { total: 2, covered: 2, percent: 100 },
+        uncoveredLinesCount: 2,
+      },
+    ],
     uncoveredCode: [
       {
         filePath: 'src/cart.ts',
         module: 'src',
         uncoveredLineRanges: ['12-13'],
-        uncoveredFunctions: [],
+        uncoveredFunctions: ['applyCoupon'],
         missingCount: 2,
         risk: 'medium',
       },
     ],
-    comparison: null,
+    comparison: {
+      previousReportId: 'cov-0',
+      previousCommitSha: '000prev',
+      currentCommitSha: 'abc123',
+      previousCreatedAt: '2025-12-31T00:00:00.000Z',
+      lineDeltaPercent: 10,
+      branchDeltaPercent: 5,
+      functionDeltaPercent: 0,
+      moduleDeltaPercent: 10,
+      overallDeltaPercent: 6.5,
+      direction: 'improved',
+      improvedModules: [{ module: 'src/cart', deltaPercent: 10 }],
+      regressedModules: [{ module: 'src/auth', deltaPercent: -5 }],
+    },
     scorecard: {
       overallScore: 86,
       grade: 'B',
@@ -50,12 +72,54 @@ const mockCoverage = {
         { id: 'line_coverage', label: 'Line Coverage', value: 80, unit: '%', weight: 0.2, status: 'strong', detail: '8/10' },
         { id: 'test_pass_rate', label: 'Test Execution Pass Rate', value: 92, unit: '%', weight: 0.3, status: 'warning', detail: '92%' },
       ],
-      recommendations: [],
+      recommendations: ['Triage failing tests immediately — execution pass rate is 92%.'],
     },
     createdAt: '2026-01-01T00:00:00.000Z',
   },
-  trends: [],
-  comparison: null,
+  trends: [
+    {
+      reportId: 'cov-0',
+      executionId: 'exec-0',
+      commitSha: '000prev',
+      branch: 'main',
+      adapter: 'coverage-py',
+      linePercent: 70,
+      branchPercent: 70,
+      functionPercent: 100,
+      modulePercent: 90,
+      overallScore: 80,
+      grade: 'B',
+      createdAt: '2025-12-31T00:00:00.000Z',
+    },
+    {
+      reportId: 'cov-1',
+      executionId: 'exec-1',
+      commitSha: 'abc123',
+      branch: 'main',
+      adapter: 'vitest-coverage',
+      linePercent: 80,
+      branchPercent: 75,
+      functionPercent: 100,
+      modulePercent: 100,
+      overallScore: 86,
+      grade: 'B',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    },
+  ],
+  comparison: {
+    previousReportId: 'cov-0',
+    previousCommitSha: '000prev',
+    currentCommitSha: 'abc123',
+    previousCreatedAt: '2025-12-31T00:00:00.000Z',
+    lineDeltaPercent: 10,
+    branchDeltaPercent: 5,
+    functionDeltaPercent: 0,
+    moduleDeltaPercent: 10,
+    overallDeltaPercent: 6.5,
+    direction: 'improved',
+    improvedModules: [{ module: 'src/cart', deltaPercent: 10 }],
+    regressedModules: [{ module: 'src/auth', deltaPercent: -5 }],
+  },
   scorecard: {
     overallScore: 86,
     grade: 'B',
@@ -65,9 +129,38 @@ const mockCoverage = {
       { id: 'line_coverage', label: 'Line Coverage', value: 80, unit: '%', weight: 0.2, status: 'strong', detail: '8/10' },
       { id: 'test_pass_rate', label: 'Test Execution Pass Rate', value: 92, unit: '%', weight: 0.3, status: 'warning', detail: '92%' },
     ],
-    recommendations: [],
+    recommendations: ['Triage failing tests immediately — execution pass rate is 92%.'],
   },
-  reports: [],
+  reports: [
+    {
+      id: 'cov-1',
+      reportId: 'cov-1',
+      repositoryId: 'repo-1',
+      executionId: 'exec-1',
+      adapter: 'vitest-coverage',
+      commitSha: 'abc123',
+      branch: 'main',
+      metrics: {
+        line: { total: 10, covered: 8, percent: 80 },
+        branch: { total: 4, covered: 3, percent: 75 },
+        function: { total: 2, covered: 2, percent: 100 },
+        module: { total: 1, covered: 1, percent: 100 },
+        overallPercent: 84.5,
+      },
+      modules: [],
+      uncoveredCode: [],
+      comparison: null,
+      scorecard: {
+        overallScore: 86,
+        grade: 'B',
+        coverageIsSoleMeasure: false,
+        disclaimer: 'Coverage is never used as the sole measure of software quality.',
+        signals: [],
+        recommendations: [],
+      },
+      createdAt: '2026-01-01T00:00:00.000Z',
+    },
+  ],
 };
 
 describe('CoveragePage (T103)', () => {
@@ -117,6 +210,18 @@ describe('CoveragePage (T103)', () => {
     expect(screen.getByTestId('coverage-disclaimer')).toHaveTextContent(
       'never used as the sole measure',
     );
+    expect(screen.getByTestId('coverage-recommendations-list')).toHaveTextContent(
+      'execution pass rate is 92%',
+    );
+    expect(screen.getByTestId('coverage-comparison-card')).toBeInTheDocument();
+    expect(screen.getByTestId('coverage-comparison-direction')).toHaveTextContent('improved');
+    expect(screen.getByTestId('coverage-improved-modules')).toHaveTextContent('src/cart');
+    expect(screen.getByTestId('coverage-regressed-modules')).toHaveTextContent('src/auth');
     expect(screen.getByTestId('coverage-uncovered-list')).toHaveTextContent('src/cart.ts');
+    expect(screen.getByTestId('coverage-uncovered-list')).toHaveTextContent('applyCoupon');
+    expect(screen.getByTestId('coverage-modules-card')).toHaveTextContent('src/cart');
+    expect(screen.getByTestId('coverage-trends-card')).toHaveTextContent('000prev');
+    expect(screen.getByTestId('coverage-trends-card')).toHaveTextContent('abc123');
+    expect(screen.getByTestId('coverage-reports-card')).toHaveTextContent('abc123');
   });
 });

@@ -47,19 +47,26 @@ export interface CoverageReportResponse {
   uncoveredCode: Array<{
     filePath: string;
     module: string;
+    uncoveredLines?: number[];
     uncoveredLineRanges: string[];
+    uncoveredBranches?: number[];
     uncoveredFunctions: string[];
     missingCount: number;
     risk: string;
   }>;
   comparison: {
+    previousReportId?: string;
     previousCommitSha: string | null;
     currentCommitSha: string | null;
+    previousCreatedAt?: string;
     lineDeltaPercent: number;
     branchDeltaPercent: number;
     functionDeltaPercent: number;
+    moduleDeltaPercent?: number;
     overallDeltaPercent: number;
     direction: 'improved' | 'regressed' | 'unchanged';
+    regressedModules?: Array<{ module: string; deltaPercent: number }>;
+    improvedModules?: Array<{ module: string; deltaPercent: number }>;
   } | null;
   scorecard: QualityScorecard;
   createdAt: string;
@@ -70,11 +77,14 @@ export interface RepositoryCoverageResponse {
   latest: CoverageReportResponse | null;
   trends: Array<{
     reportId: string;
+    executionId?: string;
     commitSha: string | null;
+    branch?: string;
     adapter: string;
     linePercent: number;
     branchPercent: number;
     functionPercent: number;
+    modulePercent?: number;
     overallScore: number;
     grade: string;
     createdAt: string;

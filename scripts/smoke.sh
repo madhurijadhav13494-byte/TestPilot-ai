@@ -1147,9 +1147,18 @@ if [[ "${foreign_e2e_artifacts_code}" != "404" ]]; then
   exit 1
 fi
 
+cov_bad_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"format":"coverage-py","payload":"{invalid-json"}' \
+  "${WEB_URL%/}/api/v1/executions/${exec_id}/coverage")"
+if [[ "${cov_bad_code}" != "400" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 400 for malformed coverage payload, got ${cov_bad_code}" >&2
+  exit 1
+fi
 cov_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
   -X POST -H 'Content-Type: application/json' \
-  -d '{"format":"coverage-py","commitSha":"smoke-sha-1","payload":"{\"files\":{\"src/app.py\":{\"executed_lines\":[1,2,3,4],\"missing_lines\":[5]}}}"}' \
+  -d '{"format":"coverage-py","commitSha":"smoke-sha-1","payload":"{\"files\":{\"src/app.py\":{\"executed_lines\":[1,2,3],\"missing_lines\":[4,5],\"executed_branches\":[[2,3]],\"missing_branches\":[[2,4]],\"functions\":{\"run\":{\"executed_lines\":[1,2],\"missing_lines\":[]},\"cleanup\":{\"executed_lines\":[],\"missing_lines\":[4,5]}}}}}"}' \
   "${WEB_URL%/}/api/v1/executions/${exec_id}/coverage")"
 cov_code="$(echo "${cov_resp}" | tail -n 1)"
 cov_body="$(echo "${cov_resp}" | sed '$d')"
@@ -1158,18 +1167,40 @@ if [[ "${cov_code}" != "201" ]]; then
   echo "FAIL: expected 201 from coverage ingest, got ${cov_code}: ${cov_body}" >&2
   exit 1
 fi
-echo "${cov_body}" | grep -q '"coverageIsSoleMeasure":false' || {
+for field in '"coverageIsSoleMeasure":false' '"uncoveredCode":' '"modules":' '"line":' '"branch":' '"function":' '"module":'; do
+  echo "${cov_body}" | grep -q "${field}" || {
+    rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+    echo "FAIL: coverage ingest response missing ${field}: ${cov_body}" >&2
+    exit 1
+  }
+done
+cov_resp_2="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"format":"coverage-py","commitSha":"smoke-sha-2","payload":"{\"files\":{\"src/app.py\":{\"executed_lines\":[1,2,3,4],\"missing_lines\":[5],\"executed_branches\":[[2,3],[2,4]],\"missing_branches\":[],\"functions\":{\"run\":{\"executed_lines\":[1,2],\"missing_lines\":[]},\"cleanup\":{\"executed_lines\":[4],\"missing_lines\":[5]}}}}}"}' \
+  "${WEB_URL%/}/api/v1/executions/${exec_id}/coverage")"
+cov_code_2="$(echo "${cov_resp_2}" | tail -n 1)"
+cov_body_2="$(echo "${cov_resp_2}" | sed '$d')"
+if [[ "${cov_code_2}" != "201" ]]; then
   rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
-  echo "FAIL: coverage scorecard missing coverageIsSoleMeasure:false: ${cov_body}" >&2
+  echo "FAIL: expected 201 from second coverage ingest, got ${cov_code_2}: ${cov_body_2}" >&2
   exit 1
-}
+fi
+for field in '"direction":"improved"' '"previousCommitSha":"smoke-sha-1"' '"currentCommitSha":"smoke-sha-2"' '"coverageIsSoleMeasure":false'; do
+  echo "${cov_body_2}" | grep -q "${field}" || {
+    rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+    echo "FAIL: second coverage ingest missing ${field}: ${cov_body_2}" >&2
+    exit 1
+  }
+done
 cov_get_resp="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
   "${WEB_URL%/}/api/v1/repositories/${repo_id}/coverage")"
-echo "${cov_get_resp}" | grep -q '"trends"' || {
-  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
-  echo "FAIL: repository coverage missing trends: ${cov_get_resp}" >&2
-  exit 1
-}
+for field in '"trends"' '"comparison"' '"scorecard"' '"reports"' 'smoke-sha-1' 'smoke-sha-2'; do
+  echo "${cov_get_resp}" | grep -q "${field}" || {
+    rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+    echo "FAIL: repository coverage missing ${field}: ${cov_get_resp}" >&2
+    exit 1
+  }
+done
 foreign_cov_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
   "${WEB_URL%/}/api/v1/repositories/${repo_id}/coverage")"
 if [[ "${foreign_cov_code}" != "404" ]]; then
