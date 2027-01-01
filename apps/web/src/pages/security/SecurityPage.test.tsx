@@ -236,4 +236,63 @@ describe('SecurityPage (T118)', () => {
       expect.objectContaining({ credentials: 'include' }),
     );
   });
+
+  it('keeps a newly created scan visible if the initial listSecurityScans response resolves later', async () => {
+    let resolveInitialList!: (response: Response) => void;
+    const initialListPromise = new Promise<Response>((resolve) => {
+      resolveInitialList = resolve;
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/api/v1/orgs')) {
+        return new Response(
+          JSON.stringify({ organizations: [{ orgId: 'org-1', name: 'Alpha', role: 'admin' }] }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith('/api/v1/orgs/org-1/repositories')) {
+        return new Response(
+          JSON.stringify({ repositories: [{ id: 'repo-1', fullName: 'alpha/api' }] }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith('/api/v1/repositories/repo-1/security-scans') && init?.method === 'POST') {
+        return new Response(JSON.stringify(scanPayload), { status: 201 });
+      }
+      if (url.endsWith('/api/v1/repositories/repo-1/security-scans')) {
+        return initialListPromise;
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    render(
+      <SecurityPage
+        currentUser={mockUser}
+        sessionLoading={false}
+        onNavigateLogin={vi.fn()}
+        onNavigateRegister={vi.fn()}
+        onNavigateHome={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('run-security-scan-button')).not.toBeDisabled();
+    });
+
+    fireEvent.click(screen.getByTestId('run-security-scan-button'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('security-policy-card')).toBeInTheDocument();
+    });
+
+    resolveInitialList(
+      new Response(JSON.stringify({ repositoryId: 'repo-1', scans: [] }), { status: 200 }),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('security-policy-card')).toBeInTheDocument();
+      expect(screen.getByTestId('security-finding-f-1')).toBeInTheDocument();
+    });
+  });
 });

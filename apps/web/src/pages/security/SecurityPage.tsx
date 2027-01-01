@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   FindingConfidenceBadge,
   FindingKindBadge,
@@ -113,6 +113,9 @@ export function SecurityPage({
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const scansMutationSeqRef = useRef(0);
+  const selectedRepoIdRef = useRef(selectedRepoId);
+  selectedRepoIdRef.current = selectedRepoId;
 
   const loadOrgs = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -180,21 +183,38 @@ export function SecurityPage({
   useEffect(() => {
     if (!currentUser || !selectedRepoId) return;
     const controller = new AbortController();
+    const repoId = selectedRepoId;
+    const mutationSeqAtStart = scansMutationSeqRef.current;
     setLoading(true);
-    void listSecurityScans(selectedRepoId, controller.signal)
+    void listSecurityScans(repoId, controller.signal)
       .then((items) => {
-        setScans(items);
-        setSelectedScanId((prev) =>
-          prev && items.some((s) => s.id === prev) ? prev : (items[0]?.id ?? ''),
-        );
-        setFilters({});
-        setFilteredFindings(null);
+        if (controller.signal.aborted) return;
+        const mutatedDuringFetch = scansMutationSeqRef.current !== mutationSeqAtStart;
+        setScans((prev) => {
+          if (!mutatedDuringFetch) return items;
+          const existingIds = new Set(items.map((s) => s.id));
+          const newer = prev.filter((s) => s.repositoryId === repoId && !existingIds.has(s.id));
+          return [...newer, ...items];
+        });
+        if (!mutatedDuringFetch) {
+          setSelectedScanId((prev) =>
+            prev && items.some((s) => s.id === prev) ? prev : (items[0]?.id ?? ''),
+          );
+          setFilters({});
+          setFilteredFindings(null);
+        } else {
+          setSelectedScanId((prev) => prev || items[0]?.id || '');
+        }
       })
       .catch((err: unknown) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) return;
         setError(err instanceof Error ? err.message : 'Unable to load security scans.');
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      });
     return () => controller.abort();
   }, [currentUser, selectedRepoId]);
 
@@ -253,7 +273,8 @@ export function SecurityPage({
         .split(',')
         .map((h) => h.trim())
         .filter(Boolean);
-      const created = await runSecurityScan(selectedRepoId, {
+      const repoIdForScan = selectedRepoId;
+      const created = await runSecurityScan(repoIdForScan, {
         environment,
         branch: branch.trim() || 'main',
         ...(targetUrl.trim() ? { targetUrl: targetUrl.trim() } : {}),
@@ -265,11 +286,15 @@ export function SecurityPage({
         dependencies: parseDependencyLines(depsInput),
         containers: parseContainerLines(containersInput),
       });
-      setScans((prev) => [created, ...prev]);
-      setSelectedScanId(created.id);
-      setFilters({});
-      setFilteredFindings(null);
-      setNotice(created.report.headline);
+      if (selectedRepoIdRef.current === repoIdForScan) {
+        scansMutationSeqRef.current += 1;
+        setScans((prev) => [created, ...prev.filter((s) => s.id !== created.id)]);
+        setSelectedScanId(created.id);
+        setFilters({});
+        setFilteredFindings(null);
+        setLoading(false);
+        setNotice(created.report.headline);
+      }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unable to run security scan.');
     } finally {

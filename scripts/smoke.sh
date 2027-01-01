@@ -168,6 +168,10 @@ echo "${backup_body}" | grep -q '"backupDirWritable":true' || {
   echo "FAIL: API backup directory not writable: ${backup_body}" >&2
   exit 1
 }
+echo "${backup_body}" | grep -q '"recoveryRunbookAvailable":true' || {
+  echo "FAIL: API backup recovery runbook unavailable: ${backup_body}" >&2
+  exit 1
+}
 
 echo "Checking API metrics at ${API_URL}/api/v1/metrics..."
 metrics_body="$(curl -fsS --max-time 10 "${API_URL%/}/api/v1/metrics")"
@@ -179,10 +183,22 @@ echo "${metrics_body}" | grep -q '"totalRequests":' || {
   echo "FAIL: API metrics missing totalRequests: ${metrics_body}" >&2
   exit 1
 }
+echo "${metrics_body}" | grep -q '"alerts":' || {
+  echo "FAIL: API metrics missing alerts section: ${metrics_body}" >&2
+  exit 1
+}
 
 prom_body="$(curl -fsS --max-time 10 "${API_URL%/}/api/v1/metrics/prometheus")"
 echo "${prom_body}" | grep -q 'teatpilot_http_requests_total' || {
   echo "FAIL: Prometheus metrics missing teatpilot_http_requests_total: ${prom_body}" >&2
+  exit 1
+}
+echo "${prom_body}" | grep -q 'teatpilot_alerts_emitted_total' || {
+  echo "FAIL: Prometheus metrics missing teatpilot_alerts_emitted_total: ${prom_body}" >&2
+  exit 1
+}
+echo "${prom_body}" | grep -q 'teatpilot_dependency_up' || {
+  echo "FAIL: Prometheus metrics missing teatpilot_dependency_up: ${prom_body}" >&2
   exit 1
 }
 echo "${prom_body}" | grep -q 'teatpilot_webhook_ack_sla_target_ms 5000' || {
@@ -412,6 +428,10 @@ echo "${db_body}" | grep -q '0014_pipeline_runs.sql' || {
 }
 echo "${db_body}" | grep -q '0015_nfr_compliance.sql' || {
   echo "FAIL: nfr compliance migration not applied: ${db_body}" >&2
+  exit 1
+}
+echo "${db_body}" | grep -q '0016_telemetry_and_backups.sql' || {
+  echo "FAIL: telemetry and backups migration not applied: ${db_body}" >&2
   exit 1
 }
 

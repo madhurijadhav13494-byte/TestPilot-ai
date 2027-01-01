@@ -101,6 +101,43 @@ describe('Test harness setup', () => {
     }
   });
 
+  it('includes production release checklist covering backups, alerts, health checks, and rollback (T124)', () => {
+    const checklistPath = resolve(repoRoot, 'docs', 'release-checklist.md');
+    const docsReadmePath = resolve(repoRoot, 'docs', 'README.md');
+    assert.equal(existsSync(checklistPath), true, `Missing ${checklistPath}`);
+    assert.equal(existsSync(docsReadmePath), true, `Missing ${docsReadmePath}`);
+
+    const checklist = readFileSync(checklistPath, 'utf8');
+    const docsReadme = readFileSync(docsReadmePath, 'utf8');
+
+    assert.match(docsReadme, /release-checklist\.md/, 'docs/README.md must link to release-checklist.md');
+
+    for (const pattern of [
+      /Backups Verified/i,
+      /Monitoring Alerts/i,
+      /Health Checks/i,
+      /Rollback Plan/i,
+      /db\/backup\/backup\.sh/,
+      /db\/backup\/restore\.sh/,
+      /db\/backup\/RECOVERY\.md/,
+      /\/api\/v1\/health\/backup/,
+      /\/api\/v1\/health\/database/,
+      /\/api\/v1\/health\/nfr/,
+      /\/api\/v1\/metrics\/prometheus/,
+      /dependency_unhealthy_/,
+      /webhook_ack_sla_breach/,
+      /dashboard_p95_sla_breach/,
+      /teatpilot_dependency_up/,
+      /teatpilot_alerts_emitted_total/,
+      /scripts\/smoke\.sh/,
+      /deployment_review/,
+      /prod_approval/,
+      /0016_telemetry_and_backups\.sql/,
+    ]) {
+      assert.match(checklist, pattern, `docs/release-checklist.md must match ${pattern}`);
+    }
+  });
+
   it('defines deployment workflow with dev, staging, and production environments', () => {
     const workflowPath = resolve(repoRoot, '.github/workflows/deploy.yml');
     assert.equal(existsSync(workflowPath), true, `Missing ${workflowPath}`);
