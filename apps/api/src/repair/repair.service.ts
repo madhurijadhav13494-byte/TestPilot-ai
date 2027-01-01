@@ -13,8 +13,9 @@ import type {
 import { OrganizationsService } from '../organizations';
 import { analyzeTestFailure } from './analysis';
 import { generateUnifiedReviewPatch } from './approval/patch-generator';
+import { RepairApprovalService } from './approval/repair-approval.service';
 import { classifyTestFailure } from './classification';
-import { approveRepairSchema, createRepairSchema } from './repair.schemas';
+import { approveRepairSchema, createRepairSchema, rejectRepairSchema } from './repair.schemas';
 import {
   REPAIR_CLASSIFICATIONS,
   REPAIR_STATUSES,
@@ -40,12 +41,30 @@ interface ExecutionRepairLookupRow {
   stack_traces: ExecutionStackTrace[] | null;
 }
 
+interface ArtifactContextRow {
+  name: string;
+  artifact_type: string;
+  content_text: string | null;
+}
+
+interface CodeNodeContextRow {
+  node_type: string;
+  name: string;
+  qualified_name: string;
+  file_path: string;
+  line_start: number | null;
+  line_end: number | null;
+  language: string | null;
+}
+
 interface TestRepairRow {
   id: string;
   organization_id: string;
   repository_id: string;
   execution_id: string;
   approval_proposal_id: string | null;
+  rerun_execution_id?: string | null;
+  relevant_tests?: string[] | null;
   created_by: string | null;
   decided_by: string | null;
   test_id: string;
@@ -93,7 +112,19 @@ function toStatus(value: string): RepairStatus {
     : 'proposed';
 }
 
-function toResponse(row: TestRepairRow): TestRepairResponse {
+function toResponse(
+  row: TestRepairRow,
+  overrides?: { rerunExecutionId?: string | null; relevantTests?: string[] },
+): TestRepairResponse {
+  const defaultRelevantTests =
+    row.file_path && row.file_path !== 'unknown' ? [row.file_path] : [row.test_name];
+  const relevantTests =
+    overrides?.relevantTests && overrides.relevantTests.length > 0
+      ? overrides.relevantTests
+      : Array.isArray(row.relevant_tests) && row.relevant_tests.length > 0
+        ? row.relevant_tests
+        : defaultRelevantTests;
+
   return {
     id: row.id,
     repairId: row.id,
@@ -101,6 +132,11 @@ function toResponse(row: TestRepairRow): TestRepairResponse {
     repositoryId: row.repository_id,
     executionId: row.execution_id,
     approvalProposalId: row.approval_proposal_id,
+    rerunExecutionId:
+      overrides?.rerunExecutionId !== undefined
+        ? overrides.rerunExecutionId
+        : (row.rerun_execution_id ?? null),
+    relevantTests,
     createdBy: row.created_by,
     decidedBy: row.decided_by,
     testId: row.test_id,
@@ -171,7 +207,79 @@ export class RepairService {
   constructor(
     private readonly database: DatabaseService,
     private readonly organizationsService: OrganizationsService,
+    private readonly repairApprovalService: RepairApprovalService,
   ) {}
+
+  private async lookupSourceContext(params: {
+    organizationId: string;
+    repositoryId: string;
+    executionId: string;
+    filePath: string | null;
+    testName: string;
+  }): Promise<{
+    artifactLogs: string[];
+    artifactExcerpt: string | null;
+    graphNodes: CodeNodeContextRow[];
+    graphExcerpt: string | null;
+  }> {
+    const artifactRes = await this.database.query<ArtifactContextRow>(
+      `SELECT name, artifact_type, content_text
+       FROM execution_artifacts
+       WHERE execution_id = $1
+         AND organization_id = $2
+         AND content_text IS NOT NULL
+         AND artifact_type IN ('log', 'stack_trace', 'junit', 'report', 'other')
+       ORDER BY created_at ASC
+       LIMIT 10`,
+      [params.executionId, params.organizationId],
+    );
+
+    const artifactLogs: string[] = [];
+    let artifactExcerpt: string | null = null;
+    const baseFileName = params.filePath ? params.filePath.split('/').pop() ?? '' : '';
+    for (const artifact of artifactRes.rows) {
+      const content = artifact.content_text?.trim();
+      if (!content) continue;
+      if (
+        !artifactExcerpt &&
+        ((baseFileName && artifact.name.includes(baseFileName)) ||
+          artifact.artifact_type === 'stack_trace' ||
+          artifact.artifact_type === 'log')
+      ) {
+        artifactExcerpt = content.slice(0, 1200);
+      }
+      artifactLogs.push(`[artifact:${artifact.name}] ${content.slice(0, 400)}`);
+    }
+
+    const fileSearch = params.filePath && params.filePath !== 'unknown' ? params.filePath : '';
+    const tokenSearch = slugifyId(params.testName).split('-').find((t) => t.length >= 3) ?? '';
+    const nodeRes = await this.database.query<CodeNodeContextRow>(
+      `SELECT node_type, name, qualified_name, file_path, line_start, line_end, language
+       FROM code_nodes
+       WHERE repository_id = $1
+         AND organization_id = $2
+         AND (
+           ($3 <> '' AND LOWER(file_path) LIKE '%' || LOWER($3) || '%')
+           OR ($4 <> '' AND LOWER(name) LIKE '%' || LOWER($4) || '%')
+         )
+       ORDER BY line_start ASC NULLS LAST
+       LIMIT 8`,
+      [params.repositoryId, params.organizationId, fileSearch, tokenSearch],
+    );
+
+    const graphNodes = Array.isArray(nodeRes.rows) ? nodeRes.rows : [];
+    const graphExcerpt =
+      graphNodes.length > 0
+        ? graphNodes
+            .map(
+              (node) =>
+                `${node.node_type} ${node.qualified_name} (${node.file_path}${node.line_start ? `:${node.line_start}` : ''})`,
+            )
+            .join('\n')
+        : null;
+
+    return { artifactLogs, artifactExcerpt, graphNodes, graphExcerpt };
+  }
 
   async createRepairForFailedTest(
     actorUserId: string,
@@ -218,7 +326,7 @@ export class RepairService {
       (r) => r.status === 'failed' || r.status === 'error',
     );
     const traces = Array.isArray(execution.stack_traces) ? execution.stack_traces : [];
-    const logs = [
+    const baseLogs = [
       ...(Array.isArray(execution.logs) ? execution.logs : []),
       ...(input.logs ?? []),
     ];
@@ -276,17 +384,51 @@ export class RepairService {
     const stackTrace = input.stackTrace ?? matchedTest.stackTrace ?? matchedTrace?.raw ?? null;
     const fallbackFile = input.filePath ?? matchedTest.file ?? matchedTrace?.file ?? null;
 
+    const context = await this.lookupSourceContext({
+      organizationId: execution.organization_id,
+      repositoryId: execution.repository_id,
+      executionId: execution.id,
+      filePath: fallbackFile,
+      testName: matchedTest.name,
+    });
+
+    const hasProvidedContent = Boolean(
+      (input.sourceContent && input.sourceContent.trim().length > 0) ||
+        (input.testContent && input.testContent.trim().length > 0),
+    );
+    const resolvedSourceContent =
+      input.sourceContent ??
+      (hasProvidedContent ? undefined : (context.artifactExcerpt ?? context.graphExcerpt));
+    const sourceContextOrigin: RepairDiagnosis['sourceContextOrigin'] = hasProvidedContent
+      ? 'provided'
+      : context.artifactExcerpt
+        ? 'artifact'
+        : context.graphExcerpt
+          ? 'knowledge_graph'
+          : 'none';
+
+    const logs = [...baseLogs, ...context.artifactLogs];
+
     const analysis = analyzeTestFailure({
       testName: matchedTest.name,
       filePath: fallbackFile,
       errorMessage,
       stackTrace,
       logs,
-      sourceContent: input.sourceContent,
+      sourceContent: resolvedSourceContent,
       testContent: input.testContent,
     });
 
-    const classification = classifyTestFailure(analysis);
+    const evidence: RepairEvidenceItem[] = [...analysis.evidence];
+    if (context.graphNodes.length > 0) {
+      evidence.push({
+        type: 'source_code',
+        summary: `Matched ${context.graphNodes.length} analyzed symbol(s) in repository knowledge graph`,
+        detail: context.graphExcerpt ?? undefined,
+      });
+    }
+
+    const classification = classifyTestFailure({ ...analysis, evidence });
     const diagnosis: RepairDiagnosis = {
       summary: `${classification.classification.replace('_', ' ')} detected in "${matchedTest.name}" (${analysis.errorType})`,
       errorType: analysis.errorType,
@@ -303,6 +445,7 @@ export class RepairService {
       rationale: classification.rationale,
       confidence: Math.round(classification.confidence * 1000) / 1000,
       recommendedAction: classification.recommendedAction,
+      sourceContextOrigin,
     };
 
     const { originalContent, proposedContent, patchDiff } = buildProposedPatch({
@@ -345,7 +488,7 @@ export class RepairService {
         classification.classification,
         Math.round(classification.confidence * 1000) / 1000,
         JSON.stringify(diagnosis),
-        JSON.stringify(analysis.evidence),
+        JSON.stringify(evidence),
         JSON.stringify(analysis.incorrectAssumptions),
         originalContent,
         proposedContent,
@@ -359,7 +502,11 @@ export class RepairService {
   async getRepair(actorUserId: string, rawRepairId: string): Promise<TestRepairResponse> {
     const repairId = assertValidOrganizationId(rawRepairId);
     const res = await this.database.query<TestRepairRow>(
-      `SELECT * FROM test_repairs WHERE id = $1 LIMIT 1`,
+      `SELECT tr.*, rar.rerun_execution_id, rar.relevant_tests
+       FROM test_repairs tr
+       LEFT JOIN repair_approval_requests rar ON rar.id = tr.approval_proposal_id
+       WHERE tr.id = $1
+       LIMIT 1`,
       [repairId],
     );
     const row = res.rows[0];
@@ -385,15 +532,17 @@ export class RepairService {
     }
     await this.organizationsService.requireMembershipOrNotFound(actorUserId, repo.organization_id);
     const res = await this.database.query<TestRepairRow>(
-      `SELECT * FROM test_repairs
-       WHERE repository_id = $1 AND organization_id = $2
-       ORDER BY created_at DESC
+      `SELECT tr.*, rar.rerun_execution_id, rar.relevant_tests
+       FROM test_repairs tr
+       LEFT JOIN repair_approval_requests rar ON rar.id = tr.approval_proposal_id
+       WHERE tr.repository_id = $1 AND tr.organization_id = $2
+       ORDER BY tr.created_at DESC
        LIMIT 50`,
       [repo.id, repo.organization_id],
     );
     return {
       repositoryId: repo.id,
-      repairs: res.rows.map(toResponse),
+      repairs: res.rows.map((row) => toResponse(row)),
     };
   }
 
@@ -409,7 +558,11 @@ export class RepairService {
     }
 
     const existingRes = await this.database.query<TestRepairRow>(
-      `SELECT * FROM test_repairs WHERE id = $1 LIMIT 1`,
+      `SELECT tr.*, rar.rerun_execution_id, rar.relevant_tests
+       FROM test_repairs tr
+       LEFT JOIN repair_approval_requests rar ON rar.id = tr.approval_proposal_id
+       WHERE tr.id = $1
+       LIMIT 1`,
       [repairId],
     );
     const existing = existingRes.rows[0];
@@ -423,20 +576,135 @@ export class RepairService {
     if (role === 'viewer') {
       throw new ForbiddenException('Viewers cannot approve repair proposals.');
     }
+    if (existing.status === 'rejected') {
+      throw new BadRequestException(
+        'Rejected repair proposals cannot be approved. Generate a new diagnosis instead.',
+      );
+    }
+    if (existing.status === 'approved_pending_rerun' && existing.approval_proposal_id) {
+      return toResponse(existing);
+    }
+
+    const execBranchRes = await this.database.query<{ branch: string }>(
+      `SELECT branch FROM test_executions WHERE id = $1 LIMIT 1`,
+      [existing.execution_id],
+    );
+    const branch = execBranchRes.rows[0]?.branch ?? 'main';
+    const relevantTests =
+      parsed.data.relevantTests && parsed.data.relevantTests.length > 0
+        ? parsed.data.relevantTests
+        : existing.file_path && existing.file_path !== 'unknown'
+          ? [existing.file_path]
+          : [existing.test_name];
+
+    const approvalNote =
+      parsed.data.note ?? 'Approved for review patch and targeted re-run (never auto-merged).';
+
+    let proposalId = existing.approval_proposal_id;
+    if (!proposalId) {
+      const proposal = await this.repairApprovalService.createProposal(
+        actorUserId,
+        existing.repository_id,
+        {
+          title: `Repair ${existing.classification}: ${existing.test_name}`.slice(0, 255),
+          filePath:
+            existing.file_path && existing.file_path !== 'unknown'
+              ? existing.file_path
+              : existing.test_name,
+          branch,
+          rationale: existing.diagnosis?.rationale ?? '',
+          originalContent: existing.original_content,
+          proposedContent: existing.proposed_content,
+          relevantTests,
+          sourceExecutionId: existing.execution_id,
+        },
+      );
+      proposalId = proposal.proposalId;
+    }
+
+    const approvedProposal = await this.repairApprovalService.approveProposal(
+      actorUserId,
+      proposalId,
+      {
+        note: approvalNote,
+        relevantTests,
+      },
+    );
 
     const updateRes = await this.database.query<TestRepairRow>(
       `UPDATE test_repairs
        SET status = 'approved_pending_rerun',
            merge_status = 'review_required',
            auto_merge = false,
+           approval_proposal_id = $2,
+           patch_diff = $3,
+           decided_by = $4,
+           decision_note = $5,
+           decided_at = NOW()
+       WHERE id = $1
+       RETURNING *`,
+      [repairId, proposalId, approvedProposal.reviewPatch, actorUserId, approvalNote],
+    );
+
+    return toResponse(updateRes.rows[0], {
+      rerunExecutionId: approvedProposal.rerunExecutionId,
+      relevantTests: approvedProposal.relevantTests,
+    });
+  }
+
+  async rejectRepair(
+    actorUserId: string,
+    rawRepairId: string,
+    rawBody: unknown,
+  ): Promise<TestRepairResponse> {
+    const repairId = assertValidOrganizationId(rawRepairId);
+    const parsed = rejectRepairSchema.safeParse(rawBody ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException(parsed.error.issues[0]?.message ?? 'Invalid rejection payload.');
+    }
+
+    const existingRes = await this.database.query<TestRepairRow>(
+      `SELECT tr.*, rar.rerun_execution_id, rar.relevant_tests
+       FROM test_repairs tr
+       LEFT JOIN repair_approval_requests rar ON rar.id = tr.approval_proposal_id
+       WHERE tr.id = $1
+       LIMIT 1`,
+      [repairId],
+    );
+    const existing = existingRes.rows[0];
+    if (!existing) {
+      throw new NotFoundException('Repair proposal not found.');
+    }
+    const { role } = await this.organizationsService.requireMembershipOrNotFound(
+      actorUserId,
+      existing.organization_id,
+    );
+    if (role === 'viewer') {
+      throw new ForbiddenException('Viewers cannot reject repair proposals.');
+    }
+
+    const decisionNote = parsed.data.note ?? 'Rejected by reviewer.';
+    if (existing.approval_proposal_id) {
+      await this.repairApprovalService.rejectProposal(actorUserId, existing.approval_proposal_id, {
+        note: decisionNote,
+      });
+    }
+
+    const updateRes = await this.database.query<TestRepairRow>(
+      `UPDATE test_repairs
+       SET status = 'rejected',
+           merge_status = 'never_auto_merged',
+           auto_merge = false,
            decided_by = $2,
            decision_note = $3,
            decided_at = NOW()
        WHERE id = $1
        RETURNING *`,
-      [repairId, actorUserId, parsed.data.note ?? null],
+      [repairId, actorUserId, decisionNote],
     );
 
-    return toResponse(updateRes.rows[0]);
+    return toResponse(updateRes.rows[0], {
+      rerunExecutionId: existing.rerun_execution_id ?? null,
+    });
   }
 }

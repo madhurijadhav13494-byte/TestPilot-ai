@@ -358,12 +358,45 @@ test.describe('TesyPilot AI platform smoke', () => {
     await expect(page.getByTestId('coverage-trends-card')).toContainText('e2e-sha-2');
     await expect(page.getByTestId('coverage-reports-card')).toContainText('e2e-sha-2');
 
-    // Navigate to Test Repair from sidebar and verify diagnosis/approve controls
+    // Navigate to Test Repair from sidebar and verify full diagnose, review, approve/re-run, and reject flow
     await page.getByTestId('sidebar-link-test-repair').click();
     await expect(page).toHaveURL(/\/test-repair$/);
     await expect(page.getByTestId('module-page-test-repair')).toBeVisible();
     await expect(page.getByTestId('repair-controls-card')).toBeVisible();
     await expect(page.getByTestId('diagnose-failure-button')).toBeVisible();
+
+    await page.getByTestId('repair-test-id-input').fill('test_login_selector');
+    await page.getByTestId('repair-file-path-input').fill('tests/login.spec.ts');
+    await page
+      .getByTestId('repair-error-message-input')
+      .fill('locator strict mode violation: selector not found in DOM');
+    await page
+      .getByTestId('repair-test-content-input')
+      .fill("await page.locator('.submit-btn').click();");
+    await page.getByTestId('diagnose-failure-button').click();
+
+    await expect(page.getByTestId('repair-detail-card')).toBeVisible();
+    await expect(page.getByTestId('repair-classification-badge')).toHaveText('broken_test');
+    await expect(page.getByTestId('repair-safety-badge')).toHaveText('Never auto-merged');
+    await expect(page.getByTestId('repair-source-excerpt')).toContainText('.submit-btn');
+    await expect(page.getByTestId('repair-assumptions-list')).toBeVisible();
+    await expect(page.getByTestId('repair-evidence-list')).toBeVisible();
+    await expect(page.getByTestId('repair-patch-diff')).toContainText('--- a/tests/login.spec.ts');
+
+    await page.getByTestId('repair-decision-note-input').fill('Approved in Playwright smoke');
+    await page.getByTestId('approve-repair-button').click();
+    await expect(page.getByTestId('repair-status-badge')).toHaveText('approved_pending_rerun');
+    await expect(page.getByTestId('repair-rerun-info')).toContainText('Re-run execution ID');
+
+    await page.getByTestId('repair-test-id-input').fill('test_env_timeout');
+    await page.getByTestId('repair-file-path-input').fill('');
+    await page.getByTestId('repair-test-content-input').fill('');
+    await page.getByTestId('repair-error-message-input').fill('connect ECONNREFUSED 127.0.0.1:5432');
+    await page.getByTestId('diagnose-failure-button').click();
+    await expect(page.getByTestId('repair-classification-badge')).toHaveText('environment');
+    await page.getByTestId('reject-repair-button').click();
+    await expect(page.getByTestId('repair-status-badge')).toHaveText('rejected');
+    await expect(page.getByTestId('repair-merge-status')).toContainText('never_auto_merged');
 
     // Navigate to Performance from sidebar, run a load test, and verify report card
     await page.getByTestId('sidebar-link-performance').click();

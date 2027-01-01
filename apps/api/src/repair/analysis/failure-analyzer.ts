@@ -80,11 +80,13 @@ function extractSourceExcerpt(
   const lines = content.split(/\r?\n/);
   if (lineNumber && lineNumber > 0) {
     const start = Math.max(0, lineNumber - 3);
-    const end = Math.min(lines.length, lineNumber + 2);
-    return lines
-      .slice(start, end)
-      .map((line, i) => `${start + i + 1}: ${line}`)
-      .join('\n');
+    if (start < lines.length) {
+      const end = Math.min(lines.length, lineNumber + 2);
+      return lines
+        .slice(start, end)
+        .map((line, i) => `${start + i + 1}: ${line}`)
+        .join('\n');
+    }
   }
   return lines
     .slice(0, Math.min(lines.length, 8))

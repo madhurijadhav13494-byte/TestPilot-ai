@@ -16,6 +16,9 @@ const mockRepair = {
   repairId: 'repair-1',
   repositoryId: 'repo-1',
   executionId: 'exec-1',
+  approvalProposalId: null as string | null,
+  rerunExecutionId: null as string | null,
+  relevantTests: ['tests/test_checkout.py'],
   testId: 'test_checkout',
   testName: 'test_checkout',
   filePath: 'tests/test_checkout.py',
@@ -33,11 +36,12 @@ const mockRepair = {
     actualValue: '95',
     filePath: 'tests/test_checkout.py',
     lineNumber: 18,
-    sourceExcerpt: null,
+    sourceExcerpt: '18: expect(100)',
     classification: 'broken_test' as const,
     rationale: 'Evidence points to a stale selector inside the test.',
     confidence: 0.88,
     recommendedAction: 'Review the patch diff and approve for re-run.',
+    sourceContextOrigin: 'provided' as const,
   },
   evidence: [{ type: 'assertion', summary: 'Expected 100 got 95' }],
   incorrectAssumptions: [
@@ -48,7 +52,7 @@ const mockRepair = {
   createdAt: '2026-01-01T00:00:00.000Z',
 };
 
-describe('RepairPage (T108)', () => {
+describe('RepairPage (T108, TEA-26)', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     vi.stubGlobal(
@@ -57,7 +61,24 @@ describe('RepairPage (T108)', () => {
         const url = String(input);
         if (url.includes('/repairs/repair-1/approve') && init?.method === 'POST') {
           return new Response(
-            JSON.stringify({ ...mockRepair, status: 'approved_pending_rerun', mergeStatus: 'review_required' }),
+            JSON.stringify({
+              ...mockRepair,
+              status: 'approved_pending_rerun',
+              mergeStatus: 'review_required',
+              approvalProposalId: 'proposal-1',
+              rerunExecutionId: 'rerun-exec-1',
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes('/repairs/repair-1/reject') && init?.method === 'POST') {
+          return new Response(
+            JSON.stringify({
+              ...mockRepair,
+              status: 'rejected',
+              mergeStatus: 'never_auto_merged',
+              decisionNote: 'Fix in app code instead',
+            }),
             { status: 200 },
           );
         }
@@ -84,7 +105,7 @@ describe('RepairPage (T108)', () => {
     );
   });
 
-  it('displays diagnosis, patch diff, and approves a repair without auto-merge', async () => {
+  it('displays diagnosis, source excerpt, patch diff, and approves a repair with re-run without auto-merge', async () => {
     render(
       <RepairPage
         currentUser={mockUser}
@@ -99,6 +120,8 @@ describe('RepairPage (T108)', () => {
       expect(screen.getByTestId('repair-detail-card')).toBeInTheDocument();
     });
     expect(screen.getByTestId('repair-classification-badge')).toHaveTextContent('broken_test');
+    expect(screen.getByTestId('repair-safety-badge')).toHaveTextContent('Never auto-merged');
+    expect(screen.getByTestId('repair-source-excerpt')).toHaveTextContent('expect(100)');
     expect(screen.getByTestId('repair-patch-diff')).toHaveTextContent('+++ b/tests/test_checkout.py');
 
     fireEvent.click(screen.getByTestId('approve-repair-button'));
@@ -106,5 +129,35 @@ describe('RepairPage (T108)', () => {
     await waitFor(() => {
       expect(screen.getByTestId('repair-status-badge')).toHaveTextContent('approved_pending_rerun');
     });
+    expect(screen.getByTestId('repair-rerun-info')).toHaveTextContent('rerun-exec-1');
+    expect(screen.getByTestId('repair-rerun-info')).toHaveTextContent('proposal-1');
+  });
+
+  it('allows rejecting a repair proposal without modifying code or triggering a re-run', async () => {
+    render(
+      <RepairPage
+        currentUser={mockUser}
+        sessionLoading={false}
+        onNavigateLogin={() => undefined}
+        onNavigateRegister={() => undefined}
+        onNavigateHome={() => undefined}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('repair-detail-card')).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByTestId('repair-decision-note-input'), {
+      target: { value: 'Fix in app code instead' },
+    });
+    fireEvent.click(screen.getByTestId('reject-repair-button'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('repair-status-badge')).toHaveTextContent('rejected');
+    });
+    expect(screen.getByTestId('repair-decision-note')).toHaveTextContent('Fix in app code instead');
+    expect(screen.getByTestId('repair-merge-status')).toHaveTextContent('never_auto_merged');
+    expect(screen.getByTestId('approve-repair-button')).toBeDisabled();
   });
 });

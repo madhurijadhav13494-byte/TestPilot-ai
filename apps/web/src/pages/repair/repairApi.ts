@@ -24,6 +24,7 @@ export interface RepairDiagnosis {
   rationale: string;
   confidence: number;
   recommendedAction: string;
+  sourceContextOrigin?: 'provided' | 'artifact' | 'knowledge_graph' | 'none';
 }
 
 export interface TestRepairResponse {
@@ -31,6 +32,9 @@ export interface TestRepairResponse {
   repairId: string;
   repositoryId: string;
   executionId: string;
+  approvalProposalId: string | null;
+  rerunExecutionId: string | null;
+  relevantTests: string[];
   testId: string;
   testName: string;
   filePath: string;
@@ -78,7 +82,15 @@ export async function listRepositoryRepairs(
 export async function createTestRepair(
   executionId: string,
   testId: string,
-  input?: { testContent?: string; sourceContent?: string },
+  input?: {
+    testName?: string;
+    filePath?: string;
+    errorMessage?: string;
+    stackTrace?: string;
+    logs?: string[];
+    testContent?: string;
+    sourceContent?: string;
+  },
 ): Promise<TestRepairResponse> {
   const res = await fetch(
     `/api/v1/executions/${encodeURIComponent(executionId)}/failed-tests/${encodeURIComponent(testId)}/repair`,
@@ -96,9 +108,30 @@ export async function createTestRepair(
 export async function approveRepair(
   repairId: string,
   note?: string,
+  relevantTests?: string[],
 ): Promise<TestRepairResponse> {
+  const payload: Record<string, unknown> = {};
+  if (note) payload.note = note;
+  if (relevantTests && relevantTests.length > 0) payload.relevantTests = relevantTests;
   const res = await fetch(
     `/api/v1/repairs/${encodeURIComponent(repairId)}/approve`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!res.ok) throw await parseError(res, 'Unable to approve repair.');
+  return (await res.json()) as TestRepairResponse;
+}
+
+export async function rejectRepair(
+  repairId: string,
+  note?: string,
+): Promise<TestRepairResponse> {
+  const res = await fetch(
+    `/api/v1/repairs/${encodeURIComponent(repairId)}/reject`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -106,6 +139,6 @@ export async function approveRepair(
       body: JSON.stringify(note ? { note } : {}),
     },
   );
-  if (!res.ok) throw await parseError(res, 'Unable to approve repair.');
+  if (!res.ok) throw await parseError(res, 'Unable to reject repair.');
   return (await res.json()) as TestRepairResponse;
 }

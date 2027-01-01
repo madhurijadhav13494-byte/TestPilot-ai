@@ -59,4 +59,14 @@ export class RepairController {
   ): Promise<TestRepairResponse> {
     return this.repairService.approveRepair(req.authSession!.user.id, repairId, body);
   }
+
+  @Post('repairs/:repairId/reject')
+  @HttpCode(HttpStatus.OK)
+  rejectRepair(
+    @Param('repairId') repairId: string,
+    @Body() body: unknown,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<TestRepairResponse> {
+    return this.repairService.rejectRepair(req.authSession!.user.id, repairId, body);
+  }
 }

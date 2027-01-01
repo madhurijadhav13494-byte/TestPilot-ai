@@ -37,6 +37,7 @@ export interface RepairDiagnosis {
   rationale: string;
   confidence: number;
   recommendedAction: string;
+  sourceContextOrigin?: 'provided' | 'artifact' | 'knowledge_graph' | 'none';
 }
 
 export interface TestRepairResponse {
@@ -46,6 +47,8 @@ export interface TestRepairResponse {
   repositoryId: string;
   executionId: string;
   approvalProposalId: string | null;
+  rerunExecutionId: string | null;
+  relevantTests: string[];
   createdBy: string | null;
   decidedBy: string | null;
   testId: string;

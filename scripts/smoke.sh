@@ -1209,6 +1209,16 @@ if [[ "${foreign_cov_code}" != "404" ]]; then
   exit 1
 fi
 
+# TEA-26: AI Test Repair Assistant (Stories 14.1-14.2) — diagnose, classify, review patch, approve with re-run, reject, never auto-merge
+bad_repair_automerge_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"autoMerge":true}' \
+  "${WEB_URL%/}/api/v1/executions/${exec_id}/failed-tests/0/repair")"
+if [[ "${bad_repair_automerge_code}" != "400" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 400 rejecting autoMerge:true repair diagnosis, got ${bad_repair_automerge_code}" >&2
+  exit 1
+fi
 repair_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
   -X POST -H 'Content-Type: application/json' \
   -d '{}' \
@@ -1221,11 +1231,13 @@ if [[ "${repair_code}" != "201" ]]; then
   exit 1
 fi
 repair_id="$(echo "${repair_body}" | sed -n 's/.*"repairId":"\([^"]*\)".*/\1/p' | head -n 1)"
-echo "${repair_body}" | grep -q '"autoMerge":false' || {
-  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
-  echo "FAIL: repair proposal missing autoMerge:false: ${repair_body}" >&2
-  exit 1
-}
+for field in '"autoMerge":false' '"classification":' '"incorrectAssumptions":' '"evidence":' '"patchDiff":'; do
+  echo "${repair_body}" | grep -q "${field}" || {
+    rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+    echo "FAIL: repair proposal missing ${field}: ${repair_body}" >&2
+    exit 1
+  }
+done
 repair_get_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' \
   "${WEB_URL%/}/api/v1/repairs/${repair_id}")"
 if [[ "${repair_get_code}" != "200" ]]; then
@@ -1238,16 +1250,67 @@ repair_approve_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_c
   -d '{"note":"smoke approve"}' \
   "${WEB_URL%/}/api/v1/repairs/${repair_id}/approve")"
 repair_approve_code="$(echo "${repair_approve_resp}" | tail -n 1)"
+repair_approve_body="$(echo "${repair_approve_resp}" | sed '$d')"
 if [[ "${repair_approve_code}" != "200" ]]; then
   rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
-  echo "FAIL: expected 200 approving repair ${repair_id}, got ${repair_approve_code}" >&2
+  echo "FAIL: expected 200 approving repair ${repair_id}, got ${repair_approve_code}: ${repair_approve_body}" >&2
   exit 1
 fi
+for field in '"status":"approved_pending_rerun"' '"autoMerge":false' '"approvalProposalId":"' '"rerunExecutionId":"'; do
+  echo "${repair_approve_body}" | grep -q "${field}" || {
+    rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+    echo "FAIL: approved repair missing ${field}: ${repair_approve_body}" >&2
+    exit 1
+  }
+done
+repair_2_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"testName":"smoke_selector_check","filePath":"tests/smoke.spec.ts","errorMessage":"locator strict mode violation: selector not found","testContent":"await page.locator(\".old-btn\").click();"}' \
+  "${WEB_URL%/}/api/v1/executions/${exec_id}/failed-tests/smoke_selector_check/repair")"
+repair_2_code="$(echo "${repair_2_resp}" | tail -n 1)"
+repair_2_body="$(echo "${repair_2_resp}" | sed '$d')"
+if [[ "${repair_2_code}" != "201" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 201 creating second repair, got ${repair_2_code}: ${repair_2_body}" >&2
+  exit 1
+fi
+repair_2_id="$(echo "${repair_2_body}" | sed -n 's/.*"repairId":"\([^"]*\)".*/\1/p' | head -n 1)"
+echo "${repair_2_body}" | grep -q '"classification":"broken_test"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: second repair did not classify as broken_test: ${repair_2_body}" >&2
+  exit 1
+}
+repair_reject_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"note":"smoke reject"}' \
+  "${WEB_URL%/}/api/v1/repairs/${repair_2_id}/reject")"
+repair_reject_code="$(echo "${repair_reject_resp}" | tail -n 1)"
+repair_reject_body="$(echo "${repair_reject_resp}" | sed '$d')"
+if [[ "${repair_reject_code}" != "200" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 200 rejecting repair ${repair_2_id}, got ${repair_reject_code}: ${repair_reject_body}" >&2
+  exit 1
+fi
+for field in '"status":"rejected"' '"autoMerge":false' '"mergeStatus":"never_auto_merged"'; do
+  echo "${repair_reject_body}" | grep -q "${field}" || {
+    rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+    echo "FAIL: rejected repair missing ${field}: ${repair_reject_body}" >&2
+    exit 1
+  }
+done
 foreign_repair_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
   "${WEB_URL%/}/api/v1/repairs/${repair_id}")"
 if [[ "${foreign_repair_code}" != "404" ]]; then
   rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
   echo "FAIL: expected 404 for outsider repair access, got ${foreign_repair_code}" >&2
+  exit 1
+fi
+foreign_reject_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  -X POST -H 'Content-Type: application/json' -d '{}' \
+  "${WEB_URL%/}/api/v1/repairs/${repair_2_id}/reject")"
+if [[ "${foreign_reject_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider repair reject, got ${foreign_reject_code}" >&2
   exit 1
 fi
 

@@ -7,6 +7,7 @@ import {
   approveRepair,
   createTestRepair,
   listRepositoryRepairs,
+  rejectRepair,
   type TestRepairResponse,
 } from './repairApi';
 
@@ -32,11 +33,17 @@ export function RepairPage({
   const [executions, setExecutions] = useState<TestExecutionResponse[]>([]);
   const [selectedExecutionId, setSelectedExecutionId] = useState('');
   const [testIdInput, setTestIdInput] = useState('0');
+  const [filePathInput, setFilePathInput] = useState('');
+  const [errorMessageInput, setErrorMessageInput] = useState('');
+  const [sourceContentInput, setSourceContentInput] = useState('');
+  const [testContentInput, setTestContentInput] = useState('');
+  const [decisionNoteInput, setDecisionNoteInput] = useState('');
   const [repairs, setRepairs] = useState<TestRepairResponse[]>([]);
   const [selectedRepairId, setSelectedRepairId] = useState('');
   const [loading, setLoading] = useState(true);
   const [diagnosing, setDiagnosing] = useState(false);
   const [approving, setApproving] = useState(false);
+  const [rejecting, setRejecting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -139,7 +146,19 @@ export function RepairPage({
     setError(null);
     setNotice(null);
     try {
-      const created = await createTestRepair(selectedExecutionId, testIdInput.trim());
+      const payload: Parameters<typeof createTestRepair>[2] = {};
+      const trimmedTestId = testIdInput.trim();
+      if (filePathInput.trim()) payload.filePath = filePathInput.trim();
+      if (errorMessageInput.trim()) {
+        payload.errorMessage = errorMessageInput.trim();
+        if (!/^\d+$/.test(trimmedTestId)) {
+          payload.testName = trimmedTestId;
+        }
+      }
+      if (sourceContentInput.trim()) payload.sourceContent = sourceContentInput;
+      if (testContentInput.trim()) payload.testContent = testContentInput;
+
+      const created = await createTestRepair(selectedExecutionId, trimmedTestId, payload);
       setRepairs((prev) => [created, ...prev]);
       setSelectedRepairId(created.repairId);
       setNotice(
@@ -157,13 +176,37 @@ export function RepairPage({
     setError(null);
     setNotice(null);
     try {
-      const updated = await approveRepair(repairId, 'Approved via Repair Assistant for re-run.');
+      const note =
+        decisionNoteInput.trim() || 'Approved via Repair Assistant for review and re-run.';
+      const updated = await approveRepair(repairId, note);
       setRepairs((prev) => prev.map((item) => (item.repairId === updated.repairId ? updated : item)));
-      setNotice('Repair approved for review and re-run. Patches are never auto-merged.');
+      setDecisionNoteInput('');
+      setNotice(
+        updated.rerunExecutionId
+          ? `Repair approved for review and re-run queued (${updated.rerunExecutionId}). Patches are never auto-merged.`
+          : 'Repair approved for review and re-run. Patches are never auto-merged.',
+      );
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unable to approve repair proposal.');
     } finally {
       setApproving(false);
+    }
+  };
+
+  const handleReject = async (repairId: string) => {
+    setRejecting(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const note = decisionNoteInput.trim() || 'Rejected via Repair Assistant.';
+      const updated = await rejectRepair(repairId, note);
+      setRepairs((prev) => prev.map((item) => (item.repairId === updated.repairId ? updated : item)));
+      setDecisionNoteInput('');
+      setNotice('Repair proposal rejected. No code was modified and no re-run was triggered.');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to reject repair proposal.');
+    } finally {
+      setRejecting(false);
     }
   };
 
@@ -311,6 +354,50 @@ export function RepairPage({
               placeholder="0 or test_checkout_total"
             />
           </label>
+          <label className="auth-field">
+            <span className="auth-label">Source or test file path (optional)</span>
+            <input
+              type="text"
+              className="auth-input"
+              data-testid="repair-file-path-input"
+              value={filePathInput}
+              onChange={(e) => setFilePathInput(e.target.value)}
+              placeholder="tests/login.spec.ts"
+            />
+          </label>
+          <label className="auth-field">
+            <span className="auth-label">Failure error message (optional)</span>
+            <input
+              type="text"
+              className="auth-input"
+              data-testid="repair-error-message-input"
+              value={errorMessageInput}
+              onChange={(e) => setErrorMessageInput(e.target.value)}
+              placeholder="locator strict mode violation: selector not found"
+            />
+          </label>
+          <label className="auth-field">
+            <span className="auth-label">Source code context (optional)</span>
+            <textarea
+              className="auth-input"
+              data-testid="repair-source-content-input"
+              rows={2}
+              value={sourceContentInput}
+              onChange={(e) => setSourceContentInput(e.target.value)}
+              placeholder="Paste relevant source snippet for diagnosis..."
+            />
+          </label>
+          <label className="auth-field">
+            <span className="auth-label">Test code context (optional)</span>
+            <textarea
+              className="auth-input"
+              data-testid="repair-test-content-input"
+              rows={2}
+              value={testContentInput}
+              onChange={(e) => setTestContentInput(e.target.value)}
+              placeholder="Paste failing test snippet for patch generation..."
+            />
+          </label>
         </div>
         <div className="org-action-row">
           <button
@@ -336,88 +423,200 @@ export function RepairPage({
           </p>
         </div>
       ) : (
-        <div className="status-card" data-testid="repair-detail-card">
-          <div className="status-card-header">
-            <h3 className="feature-card-title">{selectedRepair.testName}</h3>
-            <div className="org-action-row">
-              <span className="badge" data-testid="repair-classification-badge">
-                {selectedRepair.classification}
-              </span>
-              <span
-                className={
-                  selectedRepair.status === 'approved_pending_rerun'
-                    ? 'status-pill status-pill--ok'
-                    : 'status-pill status-pill--loading'
-                }
-                data-testid="repair-status-badge"
-              >
-                {selectedRepair.status}
-              </span>
+        <>
+          {repairs.length > 1 && (
+            <div className="status-card" data-testid="repair-proposals-list">
+              <h3 className="feature-card-title">Repair proposals ({repairs.length})</h3>
+              <div className="org-action-row">
+                {repairs.map((item) => (
+                  <button
+                    key={item.repairId}
+                    type="button"
+                    className={
+                      item.repairId === selectedRepair.repairId
+                        ? 'auth-submit-button'
+                        : 'refresh-button'
+                    }
+                    onClick={() => setSelectedRepairId(item.repairId)}
+                  >
+                    {item.testName} · {item.classification} · {item.status}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
 
-          <p className="feature-card-body" data-testid="repair-diagnosis-summary">
-            {selectedRepair.diagnosis.rationale} — Confidence:{' '}
-            {Math.round(selectedRepair.confidence * 100)}%
-          </p>
-          <p className="feature-card-body">
-            <strong>Root cause:</strong> {selectedRepair.diagnosis.rootCause}
-          </p>
-          <p className="feature-card-body">
-            <strong>Recommended action:</strong> {selectedRepair.diagnosis.recommendedAction}
-          </p>
+          <div className="status-card" data-testid="repair-detail-card">
+            <div className="status-card-header">
+              <h3 className="feature-card-title">{selectedRepair.testName}</h3>
+              <div className="org-action-row">
+                <span className="badge" data-testid="repair-classification-badge">
+                  {selectedRepair.classification}
+                </span>
+                <span
+                  className={
+                    selectedRepair.status === 'approved_pending_rerun'
+                      ? 'status-pill status-pill--ok'
+                      : selectedRepair.status === 'rejected'
+                        ? 'status-pill status-pill--error'
+                        : 'status-pill status-pill--loading'
+                  }
+                  data-testid="repair-status-badge"
+                >
+                  {selectedRepair.status}
+                </span>
+                <span className="badge" data-testid="repair-safety-badge">
+                  Never auto-merged
+                </span>
+              </div>
+            </div>
 
-          {selectedRepair.incorrectAssumptions.length > 0 && (
-            <div data-testid="repair-assumptions-list">
-              <h4 className="feature-card-title">Incorrect assumptions identified</h4>
+            <p className="feature-card-body" data-testid="repair-diagnosis-summary">
+              {selectedRepair.diagnosis.rationale} — Confidence:{' '}
+              {Math.round(selectedRepair.confidence * 100)}%
+            </p>
+            <p className="feature-card-body">
+              <strong>Root cause:</strong> {selectedRepair.diagnosis.rootCause}
+            </p>
+            <p className="feature-card-body">
+              <strong>Recommended action:</strong> {selectedRepair.diagnosis.recommendedAction}
+            </p>
+            <p className="feature-card-body" data-testid="repair-merge-status">
+              <strong>Merge policy:</strong> {selectedRepair.mergeStatus} (autoMerge:{' '}
+              {String(selectedRepair.autoMerge)})
+              {selectedRepair.diagnosis.sourceContextOrigin &&
+              selectedRepair.diagnosis.sourceContextOrigin !== 'none'
+                ? ` · Source context: ${selectedRepair.diagnosis.sourceContextOrigin}`
+                : ''}
+            </p>
+
+            {(selectedRepair.approvalProposalId || selectedRepair.rerunExecutionId) && (
+              <div className="status-card" data-testid="repair-rerun-info">
+                <h4 className="feature-card-title">Approval & automatic re-run</h4>
+                {selectedRepair.approvalProposalId && (
+                  <p className="feature-card-body">
+                    <strong>Approval proposal ID:</strong> {selectedRepair.approvalProposalId}
+                  </p>
+                )}
+                {selectedRepair.rerunExecutionId && (
+                  <p className="feature-card-body">
+                    <strong>Re-run execution ID:</strong> {selectedRepair.rerunExecutionId}
+                  </p>
+                )}
+                {selectedRepair.relevantTests && selectedRepair.relevantTests.length > 0 && (
+                  <p className="feature-card-body">
+                    <strong>Relevant tests:</strong> {selectedRepair.relevantTests.join(', ')}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {selectedRepair.diagnosis.sourceExcerpt && (
+              <div>
+                <h4 className="feature-card-title">Source context excerpt</h4>
+                <pre
+                  className="status-card"
+                  data-testid="repair-source-excerpt"
+                  style={{ overflowX: 'auto', whiteSpace: 'pre-wrap' }}
+                >
+                  {selectedRepair.diagnosis.sourceExcerpt}
+                </pre>
+              </div>
+            )}
+
+            {selectedRepair.incorrectAssumptions.length > 0 && (
+              <div data-testid="repair-assumptions-list">
+                <h4 className="feature-card-title">Incorrect assumptions identified</h4>
+                <ul>
+                  {selectedRepair.incorrectAssumptions.map((assumption, idx) => (
+                    <li key={`${assumption.kind}-${idx}`}>
+                      <strong>{assumption.summary}</strong> — {assumption.detail}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <div data-testid="repair-evidence-list">
+              <h4 className="feature-card-title">Evidence ({selectedRepair.evidence.length})</h4>
               <ul>
-                {selectedRepair.incorrectAssumptions.map((assumption, idx) => (
-                  <li key={`${assumption.kind}-${idx}`}>
-                    <strong>{assumption.summary}</strong> — {assumption.detail}
+                {selectedRepair.evidence.map((ev, idx) => (
+                  <li key={`${ev.type}-${idx}`}>
+                    <strong>{ev.type}:</strong> {ev.summary}
                   </li>
                 ))}
               </ul>
             </div>
-          )}
 
-          <div data-testid="repair-evidence-list">
-            <h4 className="feature-card-title">Evidence ({selectedRepair.evidence.length})</h4>
-            <ul>
-              {selectedRepair.evidence.map((ev, idx) => (
-                <li key={`${ev.type}-${idx}`}>
-                  <strong>{ev.type}:</strong> {ev.summary}
-                </li>
-              ))}
-            </ul>
-          </div>
+            <div>
+              <h4 className="feature-card-title">Proposed patch diff (never auto-merged)</h4>
+              <pre
+                className="status-card"
+                data-testid="repair-patch-diff"
+                style={{ overflowX: 'auto', whiteSpace: 'pre-wrap' }}
+              >
+                {selectedRepair.patchDiff}
+              </pre>
+            </div>
 
-          <div>
-            <h4 className="feature-card-title">Proposed patch diff (never auto-merged)</h4>
-            <pre
-              className="status-card"
-              data-testid="repair-patch-diff"
-              style={{ overflowX: 'auto', whiteSpace: 'pre-wrap' }}
-            >
-              {selectedRepair.patchDiff}
-            </pre>
-          </div>
+            {selectedRepair.decisionNote && (
+              <p className="feature-card-body" data-testid="repair-decision-note">
+                <strong>Decision note:</strong> {selectedRepair.decisionNote}
+              </p>
+            )}
 
-          <div className="org-action-row">
-            <button
-              type="button"
-              className="auth-submit-button"
-              data-testid="approve-repair-button"
-              disabled={approving || selectedRepair.status === 'approved_pending_rerun'}
-              onClick={() => void handleApprove(selectedRepair.repairId)}
-            >
-              {selectedRepair.status === 'approved_pending_rerun'
-                ? 'Approved (Pending Re-run)'
-                : approving
-                  ? 'Approving...'
-                  : 'Approve Repair'}
-            </button>
+            <label className="auth-field">
+              <span className="auth-label">Reviewer decision note (optional)</span>
+              <input
+                type="text"
+                className="auth-input"
+                data-testid="repair-decision-note-input"
+                value={decisionNoteInput}
+                onChange={(e) => setDecisionNoteInput(e.target.value)}
+                placeholder="Reason for approving or rejecting this repair patch"
+              />
+            </label>
+
+            <div className="org-action-row">
+              <button
+                type="button"
+                className="auth-submit-button"
+                data-testid="approve-repair-button"
+                disabled={
+                  approving ||
+                  rejecting ||
+                  selectedRepair.status === 'approved_pending_rerun' ||
+                  selectedRepair.status === 'rejected'
+                }
+                onClick={() => void handleApprove(selectedRepair.repairId)}
+              >
+                {selectedRepair.status === 'approved_pending_rerun'
+                  ? 'Approved (Pending Re-run)'
+                  : approving
+                    ? 'Approving...'
+                    : 'Approve Repair'}
+              </button>
+              <button
+                type="button"
+                className="refresh-button"
+                data-testid="reject-repair-button"
+                disabled={
+                  approving ||
+                  rejecting ||
+                  selectedRepair.status === 'approved_pending_rerun' ||
+                  selectedRepair.status === 'rejected'
+                }
+                onClick={() => void handleReject(selectedRepair.repairId)}
+              >
+                {selectedRepair.status === 'rejected'
+                  ? 'Rejected'
+                  : rejecting
+                    ? 'Rejecting...'
+                    : 'Reject Repair'}
+              </button>
+            </div>
           </div>
-        </div>
+        </>
       )}
     </section>
   );
