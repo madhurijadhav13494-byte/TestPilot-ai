@@ -454,6 +454,17 @@ test.describe('TesyPilot AI platform smoke', () => {
       await expect(page.getByTestId(sectionId)).toBeVisible();
     }
     await expect(page.getByTestId('dashboard-section-totals')).toBeVisible();
+    await expect(page.getByTestId('dashboard-section-totals')).toContainText('tests');
+    await expect(page.getByTestId('dashboard-section-pass-rate')).toContainText('passed');
+    await expect(page.getByTestId('dashboard-section-pass-rate')).toContainText('failed');
+    await expect(page.getByTestId('dashboard-section-pass-rate')).toContainText('skipped');
+    await expect(page.getByTestId('dashboard-section-duration')).toContainText('ms');
+    await expect(page.getByTestId('dashboard-overview-coverage')).toContainText('%');
+    await expect(page.getByTestId('dashboard-overview-issues')).toContainText('Newly detected:');
+    await expect(page.getByTestId('dashboard-overview-issues')).toContainText('Resolved:');
+    await expect(page.getByTestId('dashboard-section-trends')).toBeVisible();
+    await expect(page.getByTestId('dashboard-section-repository-trends')).toBeVisible();
+    await expect(page.getByTestId('dashboard-section-latest-pr')).toContainText('PR #42');
     await expect(page.getByTestId('dashboard-section-overview')).toHaveAttribute(
       'data-section-state',
       'filled',

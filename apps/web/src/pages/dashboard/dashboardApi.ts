@@ -134,6 +134,40 @@ export interface DashboardTeamActivityItem {
   timestamp: string;
 }
 
+export type DashboardTrendDirection =
+  | 'improving'
+  | 'declining'
+  | 'stable'
+  | 'insufficient_data';
+
+export interface DashboardTrendPoint {
+  date: string;
+  totalRuns: number;
+  passedRuns: number;
+  failedRuns: number;
+  passRatePercent: number;
+}
+
+export interface DashboardRepositoryTrendItem {
+  repositoryId: string;
+  fullName: string;
+  totalRuns: number;
+  passedRuns: number;
+  failedRuns: number;
+  testsPassed: number;
+  testsFailed: number;
+  testsSkipped: number;
+  passRatePercent: number;
+  avgDurationMs: number;
+  latestCoveragePercent: number | null;
+  openIssuesCount: number;
+  resolvedIssuesCount: number;
+  trendDirection: DashboardTrendDirection;
+  latestPrNumber: number | null;
+  latestPrConclusion: string | null;
+  points: DashboardTrendPoint[];
+}
+
 export type DashboardSectionKey =
   | 'overview'
   | 'repositories'
@@ -225,6 +259,7 @@ export interface DashboardAggregateResponse {
     failedRuns: number;
     passRatePercent: number;
   }>;
+  repositoryTrends?: DashboardRepositoryTrendItem[];
   latestPrStatus: {
     id: string;
     repositoryId: string;

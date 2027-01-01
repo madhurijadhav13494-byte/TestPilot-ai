@@ -225,6 +225,42 @@ const filledPayload = {
       passRatePercent: 50,
     },
   ],
+  repositoryTrends: [
+    {
+      repositoryId: 'repo-1',
+      fullName: 'alpha/api',
+      totalRuns: 2,
+      passedRuns: 1,
+      failedRuns: 1,
+      testsPassed: 8,
+      testsFailed: 1,
+      testsSkipped: 1,
+      passRatePercent: 80,
+      avgDurationMs: 1200,
+      latestCoveragePercent: 85,
+      openIssuesCount: 1,
+      resolvedIssuesCount: 1,
+      trendDirection: 'improving',
+      latestPrNumber: 42,
+      latestPrConclusion: 'success',
+      points: [
+        {
+          date: '2026-12-30',
+          totalRuns: 1,
+          passedRuns: 0,
+          failedRuns: 1,
+          passRatePercent: 0,
+        },
+        {
+          date: '2026-12-31',
+          totalRuns: 1,
+          passedRuns: 1,
+          failedRuns: 0,
+          passRatePercent: 100,
+        },
+      ],
+    },
+  ],
   latestPrStatus: {
     id: 'pr-1',
     repositoryId: 'repo-1',
@@ -325,6 +361,7 @@ const emptyPayload = {
   testHistory: [],
   teamActivity: [],
   trends: [],
+  repositoryTrends: [],
   latestPrStatus: null,
   recentPrStatuses: [],
   recentExecutions: [],
@@ -418,8 +455,17 @@ describe('DashboardPage (T078 / Stories 8.1-8.3)', () => {
     expect(screen.getByTestId('dashboard-section-duration')).toHaveTextContent('1200 ms');
     expect(screen.getByTestId('dashboard-overview-coverage')).toHaveTextContent('85%');
     expect(screen.getByTestId('dashboard-overview-issues')).toHaveTextContent('2 / 1');
+    expect(screen.getByTestId('dashboard-overview-issues')).toHaveTextContent('Newly detected: 2');
+    expect(screen.getByTestId('dashboard-overview-issues')).toHaveTextContent('Resolved: 1');
     expect(screen.getByTestId('dashboard-section-latest-pr')).toHaveTextContent('PR #42');
+    expect(screen.getByTestId('dashboard-section-latest-pr')).toHaveTextContent(
+      '8 passed · 1 failed · 1 skipped · 85% cov',
+    );
     expect(screen.getByTestId('dashboard-section-trends')).toHaveTextContent('2026-12-31');
+    expect(screen.getByTestId('dashboard-section-repository-trends')).toHaveTextContent('alpha/api');
+    expect(screen.getByTestId('dashboard-section-repository-trends')).toHaveTextContent('Improving');
+    expect(screen.getByTestId('dashboard-section-repository-trends')).toHaveTextContent('80%');
+    expect(screen.getByTestId('dashboard-section-repository-trends')).toHaveTextContent('PR #42: success');
   });
 
   it('renders empty state for all twelve sections when organization has no activity', async () => {

@@ -334,6 +334,25 @@ describe('DashboardService (T077 / Stories 8.1-8.3)', () => {
     expect(data.teamActivity.length).toBe(1);
     expect(data.latestPrStatus?.prNumber).toBe(42);
     expect(data.trends.length).toBe(2);
+    expect(data.repositoryTrends).toHaveLength(1);
+    expect(data.repositoryTrends[0]).toMatchObject({
+      repositoryId: REPO_A,
+      fullName: 'alpha/api',
+      totalRuns: 2,
+      passedRuns: 1,
+      failedRuns: 1,
+      testsPassed: 1,
+      testsFailed: 1,
+      testsSkipped: 1,
+      avgDurationMs: 1800,
+      latestCoveragePercent: 86.5,
+      openIssuesCount: 1,
+      resolvedIssuesCount: 1,
+      trendDirection: 'declining',
+      latestPrNumber: 42,
+      latestPrConclusion: 'failure',
+    });
+    expect(data.repositoryTrends[0].points).toHaveLength(2);
 
     // Every section metadata entry reports filled state
     expect(Object.keys(data.sections)).toHaveLength(12);
@@ -378,9 +397,79 @@ describe('DashboardService (T077 / Stories 8.1-8.3)', () => {
     expect(data.failedTests).toEqual([]);
     expect(data.testHistory).toEqual([]);
     expect(data.teamActivity).toEqual([]);
+    expect(data.repositoryTrends).toEqual([]);
     for (const meta of Object.values(data.sections)) {
       expect(meta.hasData).toBe(false);
       expect(meta.count).toBe(0);
     }
+  });
+
+  it('uses summary test counts when test_results is empty and computes improving repository trend', async () => {
+    const fakeDb = {
+      async query(sql: string) {
+        if (sql.includes('FROM repositories')) {
+          return makeResult([
+            {
+              id: REPO_A,
+              full_name: 'alpha/api',
+              default_branch: 'main',
+              selected_branches: ['main'],
+              sync_status: 'synced',
+              created_at: '2026-12-01T10:00:00.000Z',
+            },
+          ]);
+        }
+        if (sql.includes('FROM test_executions')) {
+          return makeResult([
+            {
+              id: 'exec-old',
+              repository_id: REPO_A,
+              branch: 'main',
+              commit_sha: 'aaa1111',
+              framework: 'vitest',
+              status: 'failed',
+              summary: { passed: 2, failed: 1, skipped: 1, durationMs: 600 },
+              test_results: [],
+              started_at: '2026-12-29T10:00:00.000Z',
+              finished_at: '2026-12-29T10:00:00.600Z',
+              created_at: '2026-12-29T10:00:00.000Z',
+            },
+            {
+              id: 'exec-new',
+              repository_id: REPO_A,
+              branch: 'main',
+              commit_sha: 'bbb2222',
+              framework: 'vitest',
+              status: 'completed',
+              summary: { passed: 5, failed: 0, skipped: 2, durationMs: 1000 },
+              test_results: [],
+              started_at: '2026-12-30T10:00:00.000Z',
+              finished_at: '2026-12-30T10:00:01.000Z',
+              created_at: '2026-12-30T10:00:00.000Z',
+            },
+          ]);
+        }
+        return makeResult([]);
+      },
+    } as unknown as DatabaseService;
+
+    const fakeOrgs = {
+      async requireMembershipOrNotFound() {
+        return { role: 'admin', organizationId: ORG_A };
+      },
+    } as unknown as OrganizationsService;
+
+    const service = new DashboardService(fakeDb, fakeOrgs);
+    const data = await service.getOrganizationDashboard(USER_A, ORG_A, {});
+
+    expect(data.totals.testsPassed).toBe(7);
+    expect(data.totals.testsFailed).toBe(1);
+    expect(data.totals.testsSkipped).toBe(3);
+    expect(data.totals.testsTotal).toBe(11);
+    expect(data.totals.avgDurationMs).toBe(800);
+    expect(data.repositoryTrends).toHaveLength(1);
+    expect(data.repositoryTrends[0].trendDirection).toBe('improving');
+    expect(data.failedTests).toHaveLength(1);
+    expect(data.failedTests[0].errorMessage).toContain('1 test(s) failed');
   });
 });

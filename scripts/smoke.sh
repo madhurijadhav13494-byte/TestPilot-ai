@@ -1676,6 +1676,17 @@ echo "${dash_body}" | grep -q '"hasData":true' || {
 }
 for field in \
   '"repositoryItems":' \
+  '"testsTotal":' \
+  '"testsPassed":' \
+  '"testsFailed":' \
+  '"testsSkipped":' \
+  '"avgDurationMs":' \
+  '"totalDurationMs":' \
+  '"latestLinePercent":' \
+  '"newIssuesCount":' \
+  '"resolvedCount":' \
+  '"trends":' \
+  '"repositoryTrends":' \
   '"generatedTests":' \
   '"failedTests":' \
   '"regression":' \
@@ -1908,6 +1919,25 @@ echo "${pr_check_on_body}" | grep -q '"commentEnabled":true' || {
 echo "${pr_check_on_body}" | grep -q 'TesyPilot Smoke Gate' || {
   rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
   echo "FAIL: PR check missing custom check name: ${pr_check_on_body}" >&2
+  exit 1
+}
+
+# FR-048 / TEA-31: Verify dashboard reflects published PR status and repository quality trends
+dash_with_pr_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/dashboard?repositoryId=${repo_id}")"
+echo "${dash_with_pr_body}" | grep -q '"prNumber":43' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: dashboard latestPrStatus missing PR #43: ${dash_with_pr_body}" >&2
+  exit 1
+}
+echo "${dash_with_pr_body}" | grep -q '"latestPrNumber":43' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: dashboard repositoryTrends missing latestPrNumber 43: ${dash_with_pr_body}" >&2
+  exit 1
+}
+echo "${dash_with_pr_body}" | grep -q '"trendDirection":"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: dashboard repositoryTrends missing trendDirection: ${dash_with_pr_body}" >&2
   exit 1
 }
 

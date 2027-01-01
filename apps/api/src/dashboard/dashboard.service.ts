@@ -14,11 +14,13 @@ import type {
   DashboardRecentRunItem,
   DashboardRegressionItem,
   DashboardRepositoryItem,
+  DashboardRepositoryTrendItem,
   DashboardSectionKey,
   DashboardSectionMeta,
   DashboardSecurityFindingItem,
   DashboardTeamActivityItem,
   DashboardTestHistoryItem,
+  DashboardTrendDirection,
   DashboardTrendPoint,
 } from './dashboard.types';
 import {
@@ -226,6 +228,21 @@ function readPct(obj: Record<string, unknown> | null, key: string): number | nul
   if (!obj) return null;
   const v = obj[key];
   return typeof v === 'number' && Number.isFinite(v) ? Number(v.toFixed(2)) : null;
+}
+
+function readNonNegativeInt(obj: Record<string, unknown> | null, key: string): number | null {
+  if (!obj) return null;
+  const v = obj[key];
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : null;
+}
+
+function computeTrendDirection(points: DashboardTrendPoint[]): DashboardTrendDirection {
+  if (points.length < 2) return 'insufficient_data';
+  const prev = points[points.length - 2].passRatePercent;
+  const latest = points[points.length - 1].passRatePercent;
+  if (latest > prev) return 'improving';
+  if (latest < prev) return 'declining';
+  return 'stable';
 }
 
 function computeDurationMs(row: ExecutionRow): number {
@@ -597,6 +614,19 @@ export class DashboardService {
     let testsSkipped = 0;
     let totalDurationMs = 0;
     const trendMap = new Map<string, { totalRuns: number; passedRuns: number; failedRuns: number }>();
+    const repoStatsMap = new Map<
+      string,
+      {
+        totalRuns: number;
+        passedRuns: number;
+        failedRuns: number;
+        testsPassed: number;
+        testsFailed: number;
+        testsSkipped: number;
+        totalDurationMs: number;
+        daily: Map<string, { totalRuns: number; passedRuns: number; failedRuns: number }>;
+      }
+    >();
     const recentExecutions: DashboardRecentRunItem[] = [];
     const failedTests: DashboardFailedTestItem[] = [];
     const execCountByRepo = new Map<string, number>();
@@ -641,25 +671,51 @@ export class DashboardService {
             runSkipped += 1;
           }
         });
-      } else if (row.status === 'completed') {
-        testsPassed += 1;
-        runPassed += 1;
-      } else if (row.status === 'failed' || row.status === 'timeout') {
-        testsFailed += 1;
-        runFailed += 1;
-        if (!categoryLower && failedTests.length < 25) {
-          failedTests.push({
-            id: `${row.id}:run`,
-            executionId: row.id,
-            repositoryId: row.repository_id,
-            branch: row.branch,
-            commitSha: row.commit_sha,
-            testName: `${row.framework} execution`,
-            file: '',
-            errorMessage: `Execution ended with status ${row.status}`,
-            durationMs,
-            createdAt: toIso(row.created_at),
-          });
+      } else {
+        const sumPassed = readNonNegativeInt(row.summary, 'passed');
+        const sumFailed = readNonNegativeInt(row.summary, 'failed');
+        const sumSkipped = readNonNegativeInt(row.summary, 'skipped');
+        if (sumPassed !== null || sumFailed !== null || sumSkipped !== null) {
+          runPassed = sumPassed ?? 0;
+          runFailed = sumFailed ?? 0;
+          runSkipped = sumSkipped ?? 0;
+          testsPassed += runPassed;
+          testsFailed += runFailed;
+          testsSkipped += runSkipped;
+          if (runFailed > 0 && !categoryLower && failedTests.length < 25) {
+            failedTests.push({
+              id: `${row.id}:run`,
+              executionId: row.id,
+              repositoryId: row.repository_id,
+              branch: row.branch,
+              commitSha: row.commit_sha,
+              testName: `${row.framework} execution`,
+              file: '',
+              errorMessage: `${runFailed} test(s) failed`,
+              durationMs,
+              createdAt: toIso(row.created_at),
+            });
+          }
+        } else if (row.status === 'completed') {
+          testsPassed += 1;
+          runPassed += 1;
+        } else if (row.status === 'failed' || row.status === 'timeout') {
+          testsFailed += 1;
+          runFailed += 1;
+          if (!categoryLower && failedTests.length < 25) {
+            failedTests.push({
+              id: `${row.id}:run`,
+              executionId: row.id,
+              repositoryId: row.repository_id,
+              branch: row.branch,
+              commitSha: row.commit_sha,
+              testName: `${row.framework} execution`,
+              file: '',
+              errorMessage: `Execution ended with status ${row.status}`,
+              durationMs,
+              createdAt: toIso(row.created_at),
+            });
+          }
         }
       }
 
@@ -669,6 +725,34 @@ export class DashboardService {
       if (row.status === 'completed') bucket.passedRuns += 1;
       else if (row.status === 'failed' || row.status === 'timeout') bucket.failedRuns += 1;
       trendMap.set(day, bucket);
+
+      const repoStats = repoStatsMap.get(row.repository_id) ?? {
+        totalRuns: 0,
+        passedRuns: 0,
+        failedRuns: 0,
+        testsPassed: 0,
+        testsFailed: 0,
+        testsSkipped: 0,
+        totalDurationMs: 0,
+        daily: new Map<string, { totalRuns: number; passedRuns: number; failedRuns: number }>(),
+      };
+      repoStats.totalRuns += 1;
+      if (row.status === 'completed') repoStats.passedRuns += 1;
+      else if (row.status === 'failed' || row.status === 'timeout') repoStats.failedRuns += 1;
+      repoStats.testsPassed += runPassed;
+      repoStats.testsFailed += runFailed;
+      repoStats.testsSkipped += runSkipped;
+      repoStats.totalDurationMs += durationMs;
+      const repoBucket = repoStats.daily.get(day) ?? {
+        totalRuns: 0,
+        passedRuns: 0,
+        failedRuns: 0,
+      };
+      repoBucket.totalRuns += 1;
+      if (row.status === 'completed') repoBucket.passedRuns += 1;
+      else if (row.status === 'failed' || row.status === 'timeout') repoBucket.failedRuns += 1;
+      repoStats.daily.set(day, repoBucket);
+      repoStatsMap.set(row.repository_id, repoStats);
 
       if (recentExecutions.length < 15) {
         recentExecutions.push({
@@ -757,6 +841,7 @@ export class DashboardService {
     };
     const categoryMap = new Map<string, { count: number; severityHighPlus: number }>();
     const openIssuesByRepo = new Map<string, number>();
+    const resolvedIssuesByRepo = new Map<string, number>();
     let openCount = 0;
     let resolvedCount = 0;
     let newIssuesCount = 0;
@@ -770,6 +855,12 @@ export class DashboardService {
       if (sev in bySeverity) bySeverity[sev] += 1;
       if (issue.status === 'resolved' || issue.status === 'dismissed') {
         resolvedCount += 1;
+        if (issue.repository_id) {
+          resolvedIssuesByRepo.set(
+            issue.repository_id,
+            (resolvedIssuesByRepo.get(issue.repository_id) ?? 0) + 1,
+          );
+        }
       } else {
         openCount += 1;
         if (issue.repository_id) {
@@ -985,6 +1076,79 @@ export class DashboardService {
       completedAt: toIso(p.completed_at),
     }));
 
+    // --- Repository quality trends ---
+    const latestCoverageByRepo = new Map<string, number | null>();
+    for (const cov of covRes.rows) {
+      if (cov.repository_id && !latestCoverageByRepo.has(cov.repository_id)) {
+        latestCoverageByRepo.set(
+          cov.repository_id,
+          readPct(cov.metrics, 'linePercent') ?? readPct(cov.metrics, 'lineCoverage'),
+        );
+      }
+    }
+    const latestPrByRepo = new Map<string, DashboardPrStatusItem>();
+    for (const pr of recentPrStatuses) {
+      if (!latestPrByRepo.has(pr.repositoryId)) {
+        latestPrByRepo.set(pr.repositoryId, pr);
+      }
+    }
+    const repositoryTrends: DashboardRepositoryTrendItem[] = repositoryItems
+      .map((repo) => {
+        const stats = repoStatsMap.get(repo.id);
+        const totalRuns = stats?.totalRuns ?? 0;
+        const passedRuns = stats?.passedRuns ?? 0;
+        const failedRuns = stats?.failedRuns ?? 0;
+        const repoTestsPassed = stats?.testsPassed ?? 0;
+        const repoTestsFailed = stats?.testsFailed ?? 0;
+        const repoTestsSkipped = stats?.testsSkipped ?? 0;
+        const repoTestsTotal = repoTestsPassed + repoTestsFailed + repoTestsSkipped;
+        const avgDur = totalRuns > 0 ? Math.round((stats?.totalDurationMs ?? 0) / totalRuns) : 0;
+        const points: DashboardTrendPoint[] = stats
+          ? Array.from(stats.daily.entries())
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([date, b]) => ({
+                date,
+                totalRuns: b.totalRuns,
+                passedRuns: b.passedRuns,
+                failedRuns: b.failedRuns,
+                passRatePercent:
+                  b.totalRuns > 0 ? Number(((b.passedRuns / b.totalRuns) * 100).toFixed(2)) : 0,
+              }))
+          : [];
+        const latestCovPct = latestCoverageByRepo.get(repo.id) ?? null;
+        const latestPr = latestPrByRepo.get(repo.id) ?? null;
+        const resolvedForRepo = resolvedIssuesByRepo.get(repo.id) ?? 0;
+        return {
+          repositoryId: repo.id,
+          fullName: repo.fullName,
+          totalRuns,
+          passedRuns,
+          failedRuns,
+          testsPassed: repoTestsPassed,
+          testsFailed: repoTestsFailed,
+          testsSkipped: repoTestsSkipped,
+          passRatePercent:
+            repoTestsTotal > 0 ? Number(((repoTestsPassed / repoTestsTotal) * 100).toFixed(2)) : 0,
+          avgDurationMs: avgDur,
+          latestCoveragePercent: latestCovPct,
+          openIssuesCount: repo.openIssuesCount,
+          resolvedIssuesCount: resolvedForRepo,
+          trendDirection: computeTrendDirection(points),
+          latestPrNumber: latestPr?.prNumber ?? null,
+          latestPrConclusion: latestPr?.conclusion ?? null,
+          points,
+        };
+      })
+      .filter(
+        (item) =>
+          item.totalRuns > 0 ||
+          item.openIssuesCount > 0 ||
+          item.resolvedIssuesCount > 0 ||
+          item.latestCoveragePercent !== null ||
+          item.latestPrNumber !== null,
+      )
+      .sort((a, b) => b.totalRuns - a.totalRuns || a.fullName.localeCompare(b.fullName));
+
     const hasActivityData =
       execRes.rows.length > 0 ||
       genRes.rows.length > 0 ||
@@ -1094,6 +1258,7 @@ export class DashboardService {
       testHistory,
       teamActivity,
       trends,
+      repositoryTrends,
       latestPrStatus: recentPrStatuses[0] ?? null,
       recentPrStatuses,
       recentExecutions,

@@ -1648,3 +1648,32 @@ body {
   color: var(--text-secondary);
   margin: var(--space-0);
 }
+
+.dashboard-trend-bar-track {
+  width: 100%;
+  height: 6px;
+  margin-top: var(--space-1);
+  border-radius: var(--radius-base);
+  background-color: var(--border-color);
+  overflow: hidden;
+}
+
+.dashboard-trend-bar-fill {
+  height: 100%;
+  border-radius: var(--radius-base);
+  background-color: var(--accent-primary);
+  transition: width 180ms ease;
+}
+
+.dashboard-trend-item {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-1);
+}
+
+.dashboard-trend-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}

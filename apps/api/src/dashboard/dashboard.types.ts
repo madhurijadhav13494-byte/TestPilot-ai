@@ -24,6 +24,32 @@ export interface DashboardTrendPoint {
   passRatePercent: number;
 }
 
+export type DashboardTrendDirection =
+  | 'improving'
+  | 'declining'
+  | 'stable'
+  | 'insufficient_data';
+
+export interface DashboardRepositoryTrendItem {
+  repositoryId: string;
+  fullName: string;
+  totalRuns: number;
+  passedRuns: number;
+  failedRuns: number;
+  testsPassed: number;
+  testsFailed: number;
+  testsSkipped: number;
+  passRatePercent: number;
+  avgDurationMs: number;
+  latestCoveragePercent: number | null;
+  openIssuesCount: number;
+  resolvedIssuesCount: number;
+  trendDirection: DashboardTrendDirection;
+  latestPrNumber: number | null;
+  latestPrConclusion: string | null;
+  points: DashboardTrendPoint[];
+}
+
 export interface DashboardPrStatusItem {
   id: string;
   repositoryId: string;
@@ -264,6 +290,7 @@ export interface DashboardAggregateResponse {
   testHistory: DashboardTestHistoryItem[];
   teamActivity: DashboardTeamActivityItem[];
   trends: DashboardTrendPoint[];
+  repositoryTrends: DashboardRepositoryTrendItem[];
   latestPrStatus: DashboardPrStatusItem | null;
   recentPrStatuses: DashboardPrStatusItem[];
   recentExecutions: DashboardRecentRunItem[];

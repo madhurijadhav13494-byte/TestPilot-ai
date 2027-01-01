@@ -41,13 +41,34 @@ function formatShortTime(value: string | null | undefined): string {
 
 function severityPillClass(severity: string): string {
   const s = severity.toLowerCase();
-  if (s === 'critical' || s === 'high' || s === 'failed' || s === 'failure' || s === 'blocked') {
+  if (
+    s === 'critical' ||
+    s === 'high' ||
+    s === 'failed' ||
+    s === 'failure' ||
+    s === 'blocked' ||
+    s === 'declining'
+  ) {
     return 'status-pill status-pill--error';
   }
-  if (s === 'medium' || s === 'warning' || s === 'open' || s === 'queued' || s === 'running') {
+  if (
+    s === 'medium' ||
+    s === 'warning' ||
+    s === 'open' ||
+    s === 'queued' ||
+    s === 'running' ||
+    s === 'insufficient_data'
+  ) {
     return 'status-pill status-pill--loading';
   }
   return 'status-pill status-pill--ok';
+}
+
+function trendDirectionLabel(direction: string): string {
+  if (direction === 'improving') return 'Improving';
+  if (direction === 'declining') return 'Declining';
+  if (direction === 'stable') return 'Stable';
+  return '1 data point';
 }
 
 interface DashboardSectionProps {
@@ -282,6 +303,7 @@ export function DashboardPage({
   const testHistory = data?.testHistory ?? [];
   const teamActivity = data?.teamActivity ?? [];
   const recentExecutions = data?.recentExecutions ?? [];
+  const repositoryTrends = data?.repositoryTrends ?? [];
 
   const stateFor = (hasItems: boolean): SectionViewState => {
     if (loading) return 'loading';
@@ -297,7 +319,8 @@ export function DashboardPage({
         data.issues.total > 0 ||
         data.coverage.reportsCount > 0 ||
         data.latestPrStatus !== null ||
-        data.trends.length > 0),
+        data.trends.length > 0 ||
+        repositoryTrends.length > 0),
   );
   const repoHasData = repositoryItems.length > 0;
   const execHasData = recentExecutions.length > 0 || (data?.totals.executionsCount ?? 0) > 0;
@@ -564,7 +587,10 @@ export function DashboardPage({
                   <strong className="dashboard-kpi-value">
                     {data.issues.newIssuesCount} / {data.issues.resolvedCount}
                   </strong>
-                  <span className="dashboard-kpi-meta">Open: {data.issues.openCount}</span>
+                  <span className="dashboard-kpi-meta">
+                    Newly detected: {data.issues.newIssuesCount} · Resolved:{' '}
+                    {data.issues.resolvedCount} · Open: {data.issues.openCount}
+                  </span>
                 </div>
                 <div className="dashboard-kpi-card" data-testid="dashboard-section-latest-pr">
                   <span className="dashboard-kpi-label">Latest PR Status</span>
@@ -575,7 +601,11 @@ export function DashboardPage({
                       </strong>
                       <span className="dashboard-kpi-meta">
                         {data.latestPrStatus.testsPassed} passed ·{' '}
-                        {data.latestPrStatus.testsFailed} failed
+                        {data.latestPrStatus.testsFailed} failed ·{' '}
+                        {data.latestPrStatus.testsSkipped} skipped
+                        {data.latestPrStatus.coveragePercent !== null
+                          ? ` · ${data.latestPrStatus.coveragePercent}% cov`
+                          : ''}
                       </span>
                     </>
                   ) : (
@@ -595,11 +625,58 @@ export function DashboardPage({
                   ) : (
                     <ul className="dashboard-list">
                       {data.trends.map((t) => (
-                        <li key={t.date} className="dashboard-list-item">
-                          <span>{t.date}</span>
-                          <span>
-                            {t.passRatePercent}% ({t.passedRuns}/{t.totalRuns} runs passed)
-                          </span>
+                        <li key={t.date} className="dashboard-list-item dashboard-trend-item">
+                          <div className="dashboard-trend-row">
+                            <span>{t.date}</span>
+                            <span>
+                              {t.passRatePercent}% ({t.passedRuns}/{t.totalRuns} runs passed)
+                            </span>
+                          </div>
+                          <div className="dashboard-trend-bar-track" aria-hidden="true">
+                            <div
+                              className="dashboard-trend-bar-fill"
+                              style={{ width: `${Math.max(0, Math.min(100, t.passRatePercent))}%` }}
+                            />
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                <div data-testid="dashboard-section-repository-trends">
+                  <h4 className="dashboard-subheading">Repository Quality Trends</h4>
+                  {repositoryTrends.length === 0 ? (
+                    <p className="feature-card-body">No repository trend data recorded yet.</p>
+                  ) : (
+                    <ul className="dashboard-list">
+                      {repositoryTrends.slice(0, 6).map((repoTrend) => (
+                        <li
+                          key={repoTrend.repositoryId}
+                          className="dashboard-list-item dashboard-trend-item"
+                        >
+                          <div className="dashboard-trend-row">
+                            <strong>{repoTrend.fullName}</strong>
+                            <span className={severityPillClass(repoTrend.trendDirection)}>
+                              {trendDirectionLabel(repoTrend.trendDirection)}
+                            </span>
+                          </div>
+                          <div className="dashboard-item-meta">
+                            Pass rate: {repoTrend.passRatePercent}% ({repoTrend.testsPassed} passed ·{' '}
+                            {repoTrend.testsFailed} failed · {repoTrend.testsSkipped} skipped) · Avg:{' '}
+                            {repoTrend.avgDurationMs} ms · Cov:{' '}
+                            {repoTrend.latestCoveragePercent ?? '—'}%
+                            {repoTrend.latestPrNumber !== null
+                              ? ` · PR #${repoTrend.latestPrNumber}: ${repoTrend.latestPrConclusion}`
+                              : ''}
+                          </div>
+                          <div className="dashboard-trend-bar-track" aria-hidden="true">
+                            <div
+                              className="dashboard-trend-bar-fill"
+                              style={{
+                                width: `${Math.max(0, Math.min(100, repoTrend.passRatePercent))}%`,
+                              }}
+                            />
+                          </div>
                         </li>
                       ))}
                     </ul>
