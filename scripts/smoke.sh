@@ -82,6 +82,22 @@ echo "${health_headers}" | grep -qi '^x-frame-options: DENY' || {
   echo "FAIL: API response missing X-Frame-Options header (NFR-003): ${health_headers}" >&2
   exit 1
 }
+echo "${health_headers}" | grep -qi '^content-security-policy:' || {
+  echo "FAIL: API response missing Content-Security-Policy header (T121): ${health_headers}" >&2
+  exit 1
+}
+echo "${health_headers}" | grep -qi '^permissions-policy:' || {
+  echo "FAIL: API response missing Permissions-Policy header (T121): ${health_headers}" >&2
+  exit 1
+}
+echo "${health_headers}" | grep -qi '^x-dns-prefetch-control: off' || {
+  echo "FAIL: API response missing X-DNS-Prefetch-Control header (T121): ${health_headers}" >&2
+  exit 1
+}
+echo "${health_headers}" | grep -qi '^cross-origin-resource-policy: same-origin' || {
+  echo "FAIL: API response missing Cross-Origin-Resource-Policy header (T121): ${health_headers}" >&2
+  exit 1
+}
 
 not_found_resp="$(curl -sS --max-time 10 -w $'\n%{http_code}' "${API_URL%/}/api/v1/smoke-missing-route")"
 not_found_code="$(echo "${not_found_resp}" | tail -n 1)"
@@ -292,7 +308,16 @@ echo "${timing_body}" | grep -q '"withinSla":true' || {
   exit 1
 }
 
-echo "Checking RBAC policy endpoint at ${API_URL}/api/v1/rbac/roles..."
+echo "Checking RBAC policy endpoint and rate-limit headers at ${API_URL}/api/v1/rbac/roles..."
+rbac_roles_headers="$(curl -fsSI --max-time 10 "${API_URL%/}/api/v1/rbac/roles")"
+echo "${rbac_roles_headers}" | grep -qi '^x-ratelimit-limit:' || {
+  echo "FAIL: API response missing X-RateLimit-Limit header (T121): ${rbac_roles_headers}" >&2
+  exit 1
+}
+echo "${rbac_roles_headers}" | grep -qi '^x-ratelimit-remaining:' || {
+  echo "FAIL: API response missing X-RateLimit-Remaining header (T121): ${rbac_roles_headers}" >&2
+  exit 1
+}
 rbac_roles_body="$(curl -fsS --max-time 10 "${API_URL%/}/api/v1/rbac/roles")"
 for role in admin developer qa_engineer viewer; do
   echo "${rbac_roles_body}" | grep -q "\"${role}\"" || {

@@ -10,6 +10,7 @@ export interface ScreenStateProps {
   onRetry?: () => void;
   actionLabel?: string;
   onAction?: () => void;
+  headingLevel?: 'h2' | 'h3';
   testId?: string;
   children?: ReactNode;
 }
@@ -23,9 +24,12 @@ export function ScreenState({
   onRetry,
   actionLabel,
   onAction,
+  headingLevel = 'h3',
   testId = 'screen-state',
   children,
 }: ScreenStateProps) {
+  const Heading = headingLevel;
+
   if (state === 'filled') {
     return (
       <div data-testid={testId} data-screen-state="filled">
@@ -40,13 +44,14 @@ export function ScreenState({
         className="screen-state screen-state--loading"
         role="status"
         aria-live="polite"
+        aria-atomic="true"
         aria-busy="true"
         data-testid={testId}
         data-screen-state="loading"
       >
         <div className="screen-state-header">
           <span className="auth-spinner" aria-hidden="true" />
-          <h3 className="screen-state-title">{title ?? 'Loading data...'}</h3>
+          <Heading className="screen-state-title">{title ?? 'Loading data...'}</Heading>
         </div>
         {description && <p className="screen-state-body">{description}</p>}
         <div className="screen-skeleton" aria-hidden="true">
@@ -62,10 +67,12 @@ export function ScreenState({
       <div
         className="screen-state screen-state--error"
         role="alert"
+        aria-live="assertive"
+        aria-atomic="true"
         data-testid={testId}
         data-screen-state="error"
       >
-        <h3 className="screen-state-title">{title ?? 'Something went wrong'}</h3>
+        <Heading className="screen-state-title">{title ?? 'Something went wrong'}</Heading>
         <p className="screen-state-body">
           {errorMessage ?? description ?? 'Unable to load this screen right now. Please try again.'}
         </p>
@@ -87,10 +94,12 @@ export function ScreenState({
     <div
       className="screen-state screen-state--empty"
       role="status"
+      aria-live="polite"
+      aria-atomic="true"
       data-testid={testId}
       data-screen-state="empty"
     >
-      <h3 className="screen-state-title">{title ?? 'No data yet'}</h3>
+      <Heading className="screen-state-title">{title ?? 'No data yet'}</Heading>
       <p className="screen-state-body">
         {description ?? 'There is nothing to display here yet. Add data or adjust your filters.'}
       </p>

@@ -23,14 +23,14 @@ export function FindingKindBadge({ kind, variant = 'full', testId }: FindingKind
       }
       data-finding-kind={kind}
       data-testid={testId}
-      aria-label={
-        isConfirmed
-          ? 'Confirmed result backed by direct evidence'
-          : 'AI-generated potential finding requiring verification'
-      }
     >
       <span aria-hidden="true">{isConfirmed ? '✓' : '✦'}</span>
       {findingKindLabel(kind, variant)}
+      <span className="sr-only">
+        {isConfirmed
+          ? ' (confirmed result backed by direct evidence)'
+          : ' (AI-generated potential finding requiring human verification)'}
+      </span>
     </span>
   );
 }

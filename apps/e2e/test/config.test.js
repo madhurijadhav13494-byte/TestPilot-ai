@@ -65,6 +65,40 @@ describe('Test harness setup', () => {
     assert.match(output, /smoke\.spec\.ts/);
     assert.match(output, /renders the application shell on \//);
     assert.match(output, /exposes healthy web and API endpoints/);
+    assert.match(output, /full-journey\.spec\.ts/);
+    assert.match(output, /register -> org -> repo -> analysis -> generation -> execution/);
+  });
+
+  it('provides load testing scripts and documentation (T120)', () => {
+    const loadDir = resolve(e2eRoot, 'load');
+    const nodeRunner = resolve(loadDir, 'load-test.mjs');
+    const k6Script = resolve(loadDir, 'platform-api.k6.js');
+    const loadReadme = resolve(loadDir, 'README.md');
+
+    assert.equal(existsSync(nodeRunner), true, `Missing ${nodeRunner}`);
+    assert.equal(existsSync(k6Script), true, `Missing ${k6Script}`);
+    assert.equal(existsSync(loadReadme), true, `Missing ${loadReadme}`);
+
+    const dryRunRaw = execFileSync(process.execPath, [nodeRunner, '--dry-run', '--json'], {
+      encoding: 'utf8',
+    });
+    const dryRun = JSON.parse(dryRunRaw);
+    assert.equal(dryRun.mode, 'dry-run');
+    assert.equal(Array.isArray(dryRun.endpoints), true);
+    assert.ok(dryRun.endpoints.length >= 5);
+
+    const k6Source = readFileSync(k6Script, 'utf8');
+    assert.match(k6Source, /\/api\/v1\/health/);
+    assert.match(k6Source, /thresholds/);
+  });
+
+  it('includes security hardening, user guide, and API reference docs (T121, T123)', () => {
+    for (const docFile of ['README.md', 'user-guide.md', 'api-reference.md', 'security-hardening.md']) {
+      const docPath = resolve(repoRoot, 'docs', docFile);
+      assert.equal(existsSync(docPath), true, `Missing ${docPath}`);
+      const content = readFileSync(docPath, 'utf8');
+      assert.ok(content.length > 200, `${docFile} should contain substantive documentation`);
+    }
   });
 
   it('defines deployment workflow with dev, staging, and production environments', () => {

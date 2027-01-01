@@ -1001,6 +1001,21 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (!sidebarOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setSidebarOpen(false);
+        const toggle = document.querySelector<HTMLButtonElement>('[data-testid="sidebar-toggle"]');
+        toggle?.focus();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [sidebarOpen]);
+
+  useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     applyThemeTokens(document.documentElement, theme);
     try {
