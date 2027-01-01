@@ -1,19 +1,35 @@
 import { z } from 'zod';
 
+const optionalHttpUrlSchema = z
+  .string()
+  .trim()
+  .max(1024)
+  .transform((value) => (value.length === 0 ? undefined : value))
+  .refine(
+    (value) => {
+      if (!value) return true;
+      try {
+        const parsed = new URL(value);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+      } catch {
+        return false;
+      }
+    },
+    'targetUrl must be a valid http:// or https:// URL',
+  )
+  .optional();
+
 export const createSecurityScanSchema = z.object({
   environment: z
     .enum(['local', 'dev', 'staging', 'ci', 'production'])
     .default('staging'),
-  targetUrl: z
-    .string()
-    .trim()
-    .max(1024)
-    .optional(),
+  targetUrl: optionalHttpUrlSchema,
   branch: z.string().trim().min(1).max(255).default('main'),
   commitSha: z.string().trim().max(128).optional(),
   scanners: z
     .array(z.enum(['semgrep', 'gitleaks', 'osv-scanner', 'trivy']))
     .min(1)
+    .transform((items) => Array.from(new Set(items)))
     .default(['semgrep', 'gitleaks', 'osv-scanner', 'trivy']),
   authorized: z.boolean().default(false),
   destructiveTestingRequested: z.boolean().default(false),
@@ -46,4 +62,24 @@ export const createSecurityScanSchema = z.object({
     )
     .max(100)
     .default([]),
+});
+
+export const securityFindingsFilterSchema = z.object({
+  severity: z.enum(['critical', 'high', 'medium', 'low', 'info']).optional(),
+  category: z
+    .enum([
+      'secret',
+      'insecure_config',
+      'sql_injection',
+      'xss',
+      'auth',
+      'dependency_vulnerability',
+      'container_vulnerability',
+      'other',
+    ])
+    .optional(),
+  scanner: z
+    .enum(['semgrep', 'gitleaks', 'osv-scanner', 'trivy', 'policy-engine'])
+    .optional(),
+  kind: z.enum(['confirmed_failure', 'ai_potential']).optional(),
 });

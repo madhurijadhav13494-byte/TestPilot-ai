@@ -15,18 +15,34 @@ export interface SecurityExecutionPolicyDecision {
   authorized: boolean;
   authorizedBy: string | null;
   destructiveTestingBlocked: boolean;
+  nonDestructiveGuaranteed?: boolean;
   safeMode: 'passive_static_only' | 'non_destructive_active';
   reasons: string[];
   targetHost: string | null;
   evaluatedAt: string;
 }
 
-function extractHost(targetUrl?: string | null): string | null {
-  if (!targetUrl) return null;
+function parseHttpUrl(targetUrl?: string | null): { valid: boolean; host: string | null; reason?: string } {
+  const trimmed = targetUrl?.trim() ?? '';
+  if (!trimmed) {
+    return { valid: true, host: null };
+  }
   try {
-    return new URL(targetUrl).hostname.toLowerCase();
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return {
+        valid: false,
+        host: null,
+        reason: 'Target URL must use http:// or https:// protocol.',
+      };
+    }
+    return { valid: true, host: parsed.hostname.toLowerCase() };
   } catch {
-    return null;
+    return {
+      valid: false,
+      host: null,
+      reason: 'Target URL is malformed and cannot be authorized for security scanning.',
+    };
   }
 }
 
@@ -34,15 +50,17 @@ export function evaluateSecurityExecutionPolicy(
   input: SecurityExecutionPolicyInput,
 ): SecurityExecutionPolicyDecision {
   const reasons: string[] = [];
-  const targetHost = extractHost(input.targetUrl);
+  const parsedUrl = parseHttpUrl(input.targetUrl);
+  const targetHost = parsedUrl.host;
+  const hasTargetUrl = Boolean(input.targetUrl && input.targetUrl.trim().length > 0);
   const authorized = Boolean(input.authorized);
   const destructiveRequested = Boolean(input.destructiveTestingRequested);
   let allowed = true;
   let destructiveTestingBlocked = false;
 
-  if (input.targetUrl && !targetHost) {
+  if (!parsedUrl.valid) {
     allowed = false;
-    reasons.push('Target URL is malformed and cannot be authorized for security scanning.');
+    reasons.push(parsedUrl.reason ?? 'Target URL is invalid.');
   }
 
   if (destructiveRequested) {
@@ -59,14 +77,14 @@ export function evaluateSecurityExecutionPolicy(
     }
   }
 
-  if (input.targetUrl && !authorized) {
+  if (hasTargetUrl && !authorized) {
     allowed = false;
     reasons.push(
       'Active target scanning requires explicit authorization confirming ownership of the target.',
     );
   }
 
-  if (input.environment === 'production' && input.targetUrl && !authorized) {
+  if (input.environment === 'production' && hasTargetUrl && !authorized) {
     allowed = false;
     reasons.push('Unapproved production target scans are blocked.');
   }
@@ -85,7 +103,7 @@ export function evaluateSecurityExecutionPolicy(
   }
 
   const safeMode: SecurityExecutionPolicyDecision['safeMode'] =
-    input.environment === 'production' || !input.targetUrl
+    input.environment === 'production' || !hasTargetUrl
       ? 'passive_static_only'
       : 'non_destructive_active';
 
@@ -103,6 +121,7 @@ export function evaluateSecurityExecutionPolicy(
     authorized,
     authorizedBy: input.authorizedBy ?? null,
     destructiveTestingBlocked,
+    nonDestructiveGuaranteed: true,
     safeMode,
     reasons,
     targetHost,

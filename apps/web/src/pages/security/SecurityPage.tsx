@@ -3,9 +3,13 @@ import type { AuthUser } from '../auth';
 import { listOrganizations, type OrganizationSummary } from '../orgs/orgsApi';
 import { listRepositories, type RepositorySummary } from '../repos/reposApi';
 import {
+  getSecurityScanFindings,
   listSecurityScans,
   runSecurityScan,
+  type EnabledSecurityScanner,
   type SecurityEnvironment,
+  type SecurityFinding,
+  type SecurityFindingsFilter,
   type SecurityScanResponse,
 } from './securityApi';
 
@@ -17,12 +21,53 @@ export interface SecurityPageProps {
   onNavigateHome: () => void;
 }
 
+const ALL_SCANNERS: Array<{ id: EnabledSecurityScanner; label: string }> = [
+  { id: 'semgrep', label: 'Semgrep (SAST: SQLi, XSS, auth, config)' },
+  { id: 'gitleaks', label: 'Gitleaks (Secrets & credentials)' },
+  { id: 'osv-scanner', label: 'OSV-Scanner (Dependency CVEs)' },
+  { id: 'trivy', label: 'Trivy (Containers & Dockerfiles)' },
+];
+
+const DEFAULT_SOURCE_SNIPPET = [
+  'const q = `SELECT * FROM items WHERE id = ${id}`;',
+  'el.innerHTML = userInput;',
+  'const claims = jwt.decode(token);',
+  'app.use(cors({ origin: "*" }));',
+].join('\n');
+
+const DEFAULT_DEPS_INPUT = 'lodash@4.17.15\njsonwebtoken@8.5.1';
+const DEFAULT_CONTAINERS_INPUT = 'myorg/api:latest';
+
 function severityPill(severity: string): string {
   if (severity === 'critical' || severity === 'high' || severity === 'blocked') {
     return 'status-pill status-pill--error';
   }
-  if (severity === 'medium') return 'status-pill status-pill--loading';
+  if (severity === 'medium' || severity === 'skipped') return 'status-pill status-pill--loading';
   return 'status-pill status-pill--ok';
+}
+
+function parseDependencyLines(raw: string): Array<{ name: string; version: string; filePath: string }> {
+  return raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const idx = line.lastIndexOf('@');
+      if (idx <= 0) return { name: line, version: 'latest', filePath: 'package.json' };
+      return {
+        name: line.slice(0, idx).trim(),
+        version: line.slice(idx + 1).trim(),
+        filePath: 'package.json',
+      };
+    });
+}
+
+function parseContainerLines(raw: string): Array<{ image: string; filePath: string }> {
+  return raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((image) => ({ image, filePath: 'docker-compose.yml' }));
 }
 
 export function SecurityPage({
@@ -37,9 +82,28 @@ export function SecurityPage({
   const [repositories, setRepositories] = useState<RepositorySummary[]>([]);
   const [selectedRepoId, setSelectedRepoId] = useState('');
   const [environment, setEnvironment] = useState<SecurityEnvironment>('staging');
+  const [branch, setBranch] = useState('main');
   const [targetUrl, setTargetUrl] = useState('');
+  const [allowedHosts, setAllowedHosts] = useState('');
   const [authorized, setAuthorized] = useState(true);
+  const [destructiveRequested, setDestructiveRequested] = useState(false);
+  const [selectedScanners, setSelectedScanners] = useState<EnabledSecurityScanner[]>([
+    'semgrep',
+    'gitleaks',
+    'osv-scanner',
+    'trivy',
+  ]);
+  const [sourcePath, setSourcePath] = useState('src/sample.controller.ts');
+  const [sourceContent, setSourceContent] = useState(DEFAULT_SOURCE_SNIPPET);
+  const [depsInput, setDepsInput] = useState(DEFAULT_DEPS_INPUT);
+  const [containersInput, setContainersInput] = useState(DEFAULT_CONTAINERS_INPUT);
+
   const [scans, setScans] = useState<SecurityScanResponse[]>([]);
+  const [selectedScanId, setSelectedScanId] = useState('');
+  const [filters, setFilters] = useState<SecurityFindingsFilter>({});
+  const [filteredFindings, setFilteredFindings] = useState<SecurityFinding[] | null>(null);
+  const [filtering, setFiltering] = useState(false);
+
   const [loading, setLoading] = useState(true);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -74,6 +138,8 @@ export function SecurityPage({
       setOrganizations([]);
       setRepositories([]);
       setScans([]);
+      setSelectedScanId('');
+      setFilteredFindings(null);
       setLoading(false);
       return;
     }
@@ -94,6 +160,7 @@ export function SecurityPage({
         );
         if (repos.length === 0) {
           setScans([]);
+          setSelectedScanId('');
           setLoading(false);
         }
       })
@@ -110,7 +177,14 @@ export function SecurityPage({
     const controller = new AbortController();
     setLoading(true);
     void listSecurityScans(selectedRepoId, controller.signal)
-      .then((items) => setScans(items))
+      .then((items) => {
+        setScans(items);
+        setSelectedScanId((prev) =>
+          prev && items.some((s) => s.id === prev) ? prev : (items[0]?.id ?? ''),
+        );
+        setFilters({});
+        setFilteredFindings(null);
+      })
       .catch((err: unknown) => {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         setError(err instanceof Error ? err.message : 'Unable to load security scans.');
@@ -119,30 +193,77 @@ export function SecurityPage({
     return () => controller.abort();
   }, [currentUser, selectedRepoId]);
 
+  const activeScan = scans.find((s) => s.id === selectedScanId) ?? scans[0] ?? null;
+  const activeScanId = activeScan?.id ?? '';
+
+  const hasActiveFilter = Boolean(
+    filters.severity || filters.category || filters.scanner || filters.kind,
+  );
+
+  useEffect(() => {
+    if (!activeScanId || !hasActiveFilter) {
+      setFilteredFindings(null);
+      return;
+    }
+    const controller = new AbortController();
+    setFiltering(true);
+    void getSecurityScanFindings(activeScanId, filters, controller.signal)
+      .then((res) => setFilteredFindings(res.findings))
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setError(err instanceof Error ? err.message : 'Unable to filter security findings.');
+      })
+      .finally(() => setFiltering(false));
+    return () => controller.abort();
+  }, [activeScanId, filters, hasActiveFilter]);
+
+  const toggleScanner = (scanner: EnabledSecurityScanner) => {
+    setSelectedScanners((prev) =>
+      prev.includes(scanner) ? prev.filter((item) => item !== scanner) : [...prev, scanner],
+    );
+  };
+
   const handleRunScan = async () => {
     if (!selectedRepoId) {
       setError('Select a repository to run a security scan.');
+      return;
+    }
+    if (selectedScanners.length === 0) {
+      setError('Select at least one security scanner.');
       return;
     }
     setRunning(true);
     setError(null);
     setNotice(null);
     try {
+      const sourceFiles: Array<{ path: string; content: string }> = [];
+      if (sourcePath.trim() && sourceContent.trim()) {
+        sourceFiles.push({ path: sourcePath.trim(), content: sourceContent });
+      }
+      sourceFiles.push({
+        path: 'Dockerfile',
+        content: 'FROM node:latest\nCMD ["node", "dist/main.js"]',
+      });
+      const parsedHosts = allowedHosts
+        .split(',')
+        .map((h) => h.trim())
+        .filter(Boolean);
       const created = await runSecurityScan(selectedRepoId, {
         environment,
+        branch: branch.trim() || 'main',
         ...(targetUrl.trim() ? { targetUrl: targetUrl.trim() } : {}),
+        ...(parsedHosts.length > 0 ? { allowedHosts: parsedHosts } : {}),
         authorized,
-        destructiveTestingRequested: false,
-        scanners: ['semgrep', 'gitleaks', 'osv-scanner', 'trivy'],
-        sourceFiles: [
-          {
-            path: 'src/sample.controller.ts',
-            content: 'const q = `SELECT * FROM items WHERE id = ${id}`;',
-          },
-        ],
-        dependencies: [{ name: 'lodash', version: '4.17.15', filePath: 'package.json' }],
+        destructiveTestingRequested: destructiveRequested,
+        scanners: selectedScanners,
+        sourceFiles,
+        dependencies: parseDependencyLines(depsInput),
+        containers: parseContainerLines(containersInput),
       });
       setScans((prev) => [created, ...prev]);
+      setSelectedScanId(created.id);
+      setFilters({});
+      setFilteredFindings(null);
       setNotice(created.report.headline);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Unable to run security scan.');
@@ -151,7 +272,9 @@ export function SecurityPage({
     }
   };
 
-  const latest = scans[0] ?? null;
+  const displayedFindings = activeScan ? (filteredFindings ?? activeScan.findings) : [];
+  const scannerResults = activeScan?.scannerResults ?? activeScan?.report.scannerResults ?? [];
+  const checkCoverage = activeScan?.checkCoverage ?? activeScan?.report.checkCoverage ?? [];
 
   if (!currentUser && !sessionLoading) {
     return (
@@ -203,9 +326,9 @@ export function SecurityPage({
       <div className="module-page-header">
         <div className="hero-badge-row">
           <span className="badge">Module M</span>
-          {latest && (
-            <span className={severityPill(latest.status)} data-testid="security-status-badge">
-              {latest.status}
+          {activeScan && (
+            <span className={severityPill(activeScan.status)} data-testid="security-status-badge">
+              {activeScan.status}
             </span>
           )}
         </div>
@@ -279,6 +402,15 @@ export function SecurityPage({
             </select>
           </label>
           <label className="form-field">
+            <span>Branch</span>
+            <input
+              type="text"
+              value={branch}
+              data-testid="security-branch-input"
+              onChange={(e) => setBranch(e.target.value)}
+            />
+          </label>
+          <label className="form-field">
             <span>Optional Target URL</span>
             <input
               type="url"
@@ -289,23 +421,100 @@ export function SecurityPage({
             />
           </label>
           <label className="form-field">
-            <span>
-              <input
-                type="checkbox"
-                checked={authorized}
-                data-testid="security-authorized-checkbox"
-                onChange={(e) => setAuthorized(e.target.checked)}
-              />{' '}
-              Authorized non-destructive scan
-            </span>
+            <span>Allowed Hosts (comma-separated)</span>
+            <input
+              type="text"
+              placeholder="staging.example.com"
+              value={allowedHosts}
+              data-testid="security-allowed-hosts-input"
+              onChange={(e) => setAllowedHosts(e.target.value)}
+            />
           </label>
         </div>
+
+        <fieldset style={{ marginTop: '1rem', border: '1px solid var(--border-subtle)', padding: '0.75rem', borderRadius: 'var(--radius-base)' }}>
+          <legend>Enabled scanners</legend>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem' }}>
+            {ALL_SCANNERS.map((scanner) => (
+              <label key={scanner.id} style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+                <input
+                  type="checkbox"
+                  checked={selectedScanners.includes(scanner.id)}
+                  data-testid={`security-scanner-checkbox-${scanner.id}`}
+                  onChange={() => toggleScanner(scanner.id)}
+                />
+                <span>{scanner.label}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
+        <div className="form-grid" style={{ marginTop: '1rem' }}>
+          <label className="form-field">
+            <span>Source file path</span>
+            <input
+              type="text"
+              value={sourcePath}
+              data-testid="security-source-path-input"
+              onChange={(e) => setSourcePath(e.target.value)}
+            />
+          </label>
+          <label className="form-field">
+            <span>Dependencies (name@version per line)</span>
+            <textarea
+              rows={2}
+              value={depsInput}
+              data-testid="security-dependencies-input"
+              onChange={(e) => setDepsInput(e.target.value)}
+            />
+          </label>
+          <label className="form-field">
+            <span>Container images (one per line)</span>
+            <input
+              type="text"
+              value={containersInput}
+              data-testid="security-containers-input"
+              onChange={(e) => setContainersInput(e.target.value)}
+            />
+          </label>
+        </div>
+        <label className="form-field" style={{ marginTop: '0.75rem' }}>
+          <span>Source snippet to scan</span>
+          <textarea
+            rows={3}
+            value={sourceContent}
+            data-testid="security-source-content-input"
+            onChange={(e) => setSourceContent(e.target.value)}
+          />
+        </label>
+
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1.25rem', marginTop: '0.75rem' }}>
+          <label>
+            <input
+              type="checkbox"
+              checked={authorized}
+              data-testid="security-authorized-checkbox"
+              onChange={(e) => setAuthorized(e.target.checked)}
+            />{' '}
+            Authorized non-destructive scan
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={destructiveRequested}
+              data-testid="security-destructive-checkbox"
+              onChange={(e) => setDestructiveRequested(e.target.checked)}
+            />{' '}
+            Request destructive probes (blocked in production)
+          </label>
+        </div>
+
         <div className="hero-actions" style={{ marginTop: '1rem' }}>
           <button
             type="button"
             className="primary-button"
             data-testid="run-security-scan-button"
-            disabled={running || !selectedRepoId}
+            disabled={running || !selectedRepoId || selectedScanners.length === 0}
             onClick={() => void handleRunScan()}
           >
             {running ? 'Scanning...' : 'Run Security Scan'}
@@ -325,7 +534,7 @@ export function SecurityPage({
         <div className="panel-card" data-testid="security-loading">
           Loading security scans...
         </div>
-      ) : !latest ? (
+      ) : !activeScan ? (
         <div className="module-empty-state" data-testid="module-empty-state">
           <h3 className="feature-card-title">No security scans yet</h3>
           <p className="feature-card-body">
@@ -334,42 +543,247 @@ export function SecurityPage({
           </p>
         </div>
       ) : (
-        <div className="panel-card" data-testid="security-report-card">
-          <h3 className="feature-card-title">Latest Security Findings</h3>
-          <p data-testid="security-report-headline">{latest.report.headline}</p>
-          <div className="status-grid" data-testid="security-summary-grid">
-            <div className="status-card">
-              <span className="status-label">Total Findings</span>
-              <strong>{latest.summary.totalFindings}</strong>
+        <>
+          {scans.length > 1 && (
+            <div className="panel-card" data-testid="security-history-card">
+              <label className="form-field">
+                <span>Scan history</span>
+                <select
+                  value={activeScan.id}
+                  data-testid="security-history-select"
+                  onChange={(e) => {
+                    setSelectedScanId(e.target.value);
+                    setFilters({});
+                    setFilteredFindings(null);
+                  }}
+                >
+                  {scans.map((scan) => (
+                    <option key={scan.id} value={scan.id}>
+                      {scan.environment} · {scan.status} · {scan.summary.totalFindings} finding(s) ·{' '}
+                      {new Date(scan.createdAt).toLocaleString()}
+                    </option>
+                  ))}
+                </select>
+              </label>
             </div>
-            <div className="status-card">
-              <span className="status-label">Confirmed</span>
-              <strong>{latest.summary.confirmedCount}</strong>
+          )}
+
+          <div className="panel-card" data-testid="security-policy-card">
+            <h3 className="feature-card-title">Execution safety policy</h3>
+            <div className="status-grid">
+              <div className="status-card">
+                <span className="status-label">Policy Decision</span>
+                <strong>{activeScan.policy.allowed ? 'Allowed' : 'Blocked'}</strong>
+              </div>
+              <div className="status-card">
+                <span className="status-label">Safe Mode</span>
+                <strong>{activeScan.policy.safeMode}</strong>
+              </div>
+              <div className="status-card">
+                <span className="status-label">Destructive Probes</span>
+                <strong>
+                  {activeScan.policy.destructiveTestingBlocked
+                    ? 'Blocked by policy'
+                    : 'Not requested (safe)'}
+                </strong>
+              </div>
+              <div className="status-card">
+                <span className="status-label">Non-Destructive Guarantee</span>
+                <strong>{activeScan.policy.nonDestructiveGuaranteed === false ? 'Review' : 'Enforced'}</strong>
+              </div>
             </div>
-            <div className="status-card">
-              <span className="status-label">AI Potential</span>
-              <strong>{latest.summary.aiPotentialCount}</strong>
-            </div>
-            <div className="status-card">
-              <span className="status-label">Risk Score</span>
-              <strong>{latest.summary.riskScore}/100</strong>
-            </div>
+            {activeScan.policy.reasons.length > 0 && (
+              <ul style={{ marginTop: '0.75rem' }}>
+                {activeScan.policy.reasons.map((reason, idx) => (
+                  <li key={idx}>{reason}</li>
+                ))}
+              </ul>
+            )}
           </div>
 
-          <ul data-testid="security-findings-list" style={{ marginTop: '1rem' }}>
-            {latest.findings.map((f) => (
-              <li key={f.id} data-testid={`security-finding-${f.id}`}>
-                <span className={severityPill(f.severity)}>{f.severity}</span>{' '}
-                <strong>{f.title}</strong> [{f.scanner} / {f.category}] —{' '}
-                <span>{f.kind === 'confirmed_failure' ? 'Confirmed' : 'AI Potential'}</span>
-                <div>
-                  {f.filePath}
-                  {f.lineStart ? `:${f.lineStart}` : ''} — {f.remediation}
-                </div>
-              </li>
-            ))}
-          </ul>
-        </div>
+          {scannerResults.length > 0 && (
+            <div className="panel-card" data-testid="security-scanners-card">
+              <h3 className="feature-card-title">Scanner execution summary</h3>
+              <div className="status-grid">
+                {scannerResults.map((result) => (
+                  <div
+                    key={result.scanner}
+                    className="status-card"
+                    data-testid={`security-scanner-result-${result.scanner}`}
+                  >
+                    <div className="status-card-header">
+                      <strong>{result.scanner}</strong>
+                      <span className={severityPill(result.status)}>{result.status}</span>
+                    </div>
+                    <span>{result.findingsCount} finding(s)</span>
+                    <code style={{ fontSize: '0.75rem', opacity: 0.85, wordBreak: 'break-word' }}>
+                      {result.command.join(' ')}
+                    </code>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {checkCoverage.length > 0 && (
+            <div className="panel-card" data-testid="security-check-coverage-card">
+              <h3 className="feature-card-title">Security check coverage</h3>
+              <div className="status-grid">
+                {checkCoverage.map((item) => (
+                  <div
+                    key={item.key}
+                    className="status-card"
+                    data-testid={`security-check-${item.key}`}
+                  >
+                    <span className="status-label">{item.label}</span>
+                    <strong>
+                      {!item.checked
+                        ? 'Skipped'
+                        : item.findingsCount === 0
+                          ? 'Clean (0)'
+                          : `${item.findingsCount} finding(s)`}
+                    </strong>
+                    <span style={{ fontSize: '0.75rem', opacity: 0.8 }}>
+                      {item.confirmedCount} confirmed · {item.aiPotentialCount} AI potential
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="panel-card" data-testid="security-report-card">
+            <h3 className="feature-card-title">Latest Security Findings</h3>
+            <p data-testid="security-report-headline">{activeScan.report.headline}</p>
+            <div className="status-grid" data-testid="security-summary-grid">
+              <div className="status-card">
+                <span className="status-label">Total Findings</span>
+                <strong>{activeScan.summary.totalFindings}</strong>
+              </div>
+              <div className="status-card">
+                <span className="status-label">Confirmed</span>
+                <strong>{activeScan.summary.confirmedCount}</strong>
+              </div>
+              <div className="status-card">
+                <span className="status-label">AI Potential</span>
+                <strong>{activeScan.summary.aiPotentialCount}</strong>
+              </div>
+              <div className="status-card">
+                <span className="status-label">Risk Score</span>
+                <strong>{activeScan.summary.riskScore}/100</strong>
+              </div>
+            </div>
+
+            {activeScan.report.topRecommendations.length > 0 && (
+              <div style={{ marginTop: '1rem' }} data-testid="security-recommendations-list">
+                <strong>Top recommendations</strong>
+                <ul>
+                  {activeScan.report.topRecommendations.map((rec, idx) => (
+                    <li key={idx}>{rec}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <div
+              className="form-grid"
+              style={{ marginTop: '1rem' }}
+              data-testid="security-findings-filters"
+            >
+              <label className="form-field">
+                <span>Filter by severity</span>
+                <select
+                  value={filters.severity ?? ''}
+                  data-testid="security-filter-severity"
+                  onChange={(e) =>
+                    setFilters((prev) => ({ ...prev, severity: e.target.value || undefined }))
+                  }
+                >
+                  <option value="">All severities</option>
+                  <option value="critical">critical</option>
+                  <option value="high">high</option>
+                  <option value="medium">medium</option>
+                  <option value="low">low</option>
+                  <option value="info">info</option>
+                </select>
+              </label>
+              <label className="form-field">
+                <span>Filter by scanner</span>
+                <select
+                  value={filters.scanner ?? ''}
+                  data-testid="security-filter-scanner"
+                  onChange={(e) =>
+                    setFilters((prev) => ({ ...prev, scanner: e.target.value || undefined }))
+                  }
+                >
+                  <option value="">All scanners</option>
+                  <option value="semgrep">semgrep</option>
+                  <option value="gitleaks">gitleaks</option>
+                  <option value="osv-scanner">osv-scanner</option>
+                  <option value="trivy">trivy</option>
+                  <option value="policy-engine">policy-engine</option>
+                </select>
+              </label>
+              <label className="form-field">
+                <span>Filter by category</span>
+                <select
+                  value={filters.category ?? ''}
+                  data-testid="security-filter-category"
+                  onChange={(e) =>
+                    setFilters((prev) => ({ ...prev, category: e.target.value || undefined }))
+                  }
+                >
+                  <option value="">All categories</option>
+                  <option value="sql_injection">sql_injection</option>
+                  <option value="xss">xss</option>
+                  <option value="secret">secret</option>
+                  <option value="auth">auth</option>
+                  <option value="insecure_config">insecure_config</option>
+                  <option value="dependency_vulnerability">dependency_vulnerability</option>
+                  <option value="container_vulnerability">container_vulnerability</option>
+                  <option value="other">other</option>
+                </select>
+              </label>
+              <label className="form-field">
+                <span>Filter by kind</span>
+                <select
+                  value={filters.kind ?? ''}
+                  data-testid="security-filter-kind"
+                  onChange={(e) =>
+                    setFilters((prev) => ({ ...prev, kind: e.target.value || undefined }))
+                  }
+                >
+                  <option value="">All kinds</option>
+                  <option value="confirmed_failure">Confirmed</option>
+                  <option value="ai_potential">AI Potential</option>
+                </select>
+              </label>
+            </div>
+
+            {filtering ? (
+              <p style={{ marginTop: '0.75rem' }}>Filtering findings...</p>
+            ) : (
+              <ul data-testid="security-findings-list" style={{ marginTop: '1rem' }}>
+                {displayedFindings.length === 0 ? (
+                  <li data-testid="security-findings-empty">No findings match the active filters.</li>
+                ) : (
+                  displayedFindings.map((f) => (
+                    <li key={f.id} data-testid={`security-finding-${f.id}`}>
+                      <span className={severityPill(f.severity)}>{f.severity}</span>{' '}
+                      <strong>{f.title}</strong> [{f.scanner} / {f.category}] —{' '}
+                      <span>{f.kind === 'confirmed_failure' ? 'Confirmed' : 'AI Potential'}</span>
+                      {f.cveId ? <span> ({f.cveId})</span> : null}
+                      <div>
+                        {f.filePath}
+                        {f.lineStart ? `:${f.lineStart}` : ''} — {f.remediation}
+                      </div>
+                    </li>
+                  ))
+                )}
+              </ul>
+            )}
+          </div>
+        </>
       )}
     </section>
   );

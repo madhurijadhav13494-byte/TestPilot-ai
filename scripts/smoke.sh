@@ -1552,10 +1552,27 @@ if [[ "${foreign_cmp_post_code}" != "404" ]]; then
   exit 1
 fi
 
-# TEA-19: Security scan endpoints (T114-T117) + safe production policy + report + cross-org isolation
+# TEA-19 / TEA-28: Security scan endpoints (T114-T117, Story 16.1) + safe production policy + report + filtered findings + cross-org isolation
+bad_sec_url_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"environment":"staging","targetUrl":"ftp://invalid.example.com","authorized":true}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/security-scans")"
+if [[ "${bad_sec_url_code}" != "400" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 400 for invalid security targetUrl protocol, got ${bad_sec_url_code}" >&2
+  exit 1
+fi
+
+smoke_aws_prefix="AK""IA"
+smoke_fake_aws="${smoke_aws_prefix}0000000000000000"
+sec_payload="$(cat <<'EOF'
+{"environment":"staging","scanners":["semgrep","gitleaks","osv-scanner","trivy"],"sourceFiles":[{"path":"src/smoke.ts","content":"const q = `SELECT * FROM items WHERE id = ${id}`;\nel.innerHTML = raw;\nconst c = jwt.decode(tok);\napp.use(cors({ origin: \"*\" }));\nconst k = \"__SMOKE_FAKE_AWS__\";"},{"path":"Dockerfile","content":"FROM node:latest\nCMD [\"node\",\"index.js\"]"}],"dependencies":[{"name":"lodash","version":"4.17.15","filePath":"package.json"}],"containers":[{"image":"myorg/api:latest"}]}
+EOF
+)"
+sec_payload="${sec_payload/__SMOKE_FAKE_AWS__/${smoke_fake_aws}}"
 sec_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
   -X POST -H 'Content-Type: application/json' \
-  -d '{"environment":"staging","scanners":["semgrep","gitleaks","osv-scanner","trivy"],"sourceFiles":[{"path":"src/smoke.ts","content":"const q = `SELECT * FROM items WHERE id = ${id}`;"}],"dependencies":[{"name":"lodash","version":"4.17.15","filePath":"package.json"}]}' \
+  -d "${sec_payload}" \
   "${WEB_URL%/}/api/v1/repositories/${repo_id}/security-scans")"
 sec_code="$(echo "${sec_resp}" | tail -n 1)"
 sec_body="$(echo "${sec_resp}" | sed '$d')"
@@ -1565,11 +1582,13 @@ if [[ "${sec_code}" != "201" ]]; then
   exit 1
 fi
 sec_scan_id="$(echo "${sec_body}" | sed -n 's/.*"scanId":"\([^"]*\)".*/\1/p' | head -n 1)"
-echo "${sec_body}" | grep -q 'CVE-2021-23337' || {
-  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
-  echo "FAIL: security scan missing OSV CVE-2021-23337 finding: ${sec_body}" >&2
-  exit 1
-}
+for expected in 'CVE-2021-23337' '"scannerResults":' '"checkCoverage":' '"nonDestructiveGuaranteed":true' 'gitleaks' 'trivy' 'semgrep'; do
+  echo "${sec_body}" | grep -q "${expected}" || {
+    rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+    echo "FAIL: security scan missing expected token ${expected}: ${sec_body}" >&2
+    exit 1
+  }
+done
 sec_report_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
   "${WEB_URL%/}/api/v1/security-scans/${sec_scan_id}/report")"
 echo "${sec_report_body}" | grep -q '"status":"completed"' || {
@@ -1577,6 +1596,52 @@ echo "${sec_report_body}" | grep -q '"status":"completed"' || {
   echo "FAIL: security report missing completed status: ${sec_report_body}" >&2
   exit 1
 }
+echo "${sec_report_body}" | grep -q '"checkCoverage":' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: security report missing checkCoverage: ${sec_report_body}" >&2
+  exit 1
+}
+
+sec_findings_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/security-scans/${sec_scan_id}/findings?scanner=osv-scanner&severity=high")"
+echo "${sec_findings_body}" | grep -q '"filteredCount":1' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: filtered security findings expected filteredCount:1: ${sec_findings_body}" >&2
+  exit 1
+}
+bad_sec_filter_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/security-scans/${sec_scan_id}/findings?severity=bogus")"
+if [[ "${bad_sec_filter_code}" != "400" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 400 for invalid security findings filter, got ${bad_sec_filter_code}" >&2
+  exit 1
+fi
+
+sec_downgraded_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"environment":"staging","targetUrl":"https://staging.example.com","authorized":true,"destructiveTestingRequested":true}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/security-scans")"
+echo "${sec_downgraded_body}" | grep -q '"status":"completed"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: staging destructive security scan should downgrade to safe non-destructive completion: ${sec_downgraded_body}" >&2
+  exit 1
+}
+echo "${sec_downgraded_body}" | grep -q '"destructiveTestingBlocked":true' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: staging destructive security scan missing destructiveTestingBlocked:true: ${sec_downgraded_body}" >&2
+  exit 1
+}
+
+sec_unauth_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"environment":"staging","targetUrl":"https://staging.example.com","authorized":false}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/security-scans")"
+echo "${sec_unauth_body}" | grep -q '"status":"blocked"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: unauthorized active security scan was not blocked: ${sec_unauth_body}" >&2
+  exit 1
+}
+
 sec_blocked_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
   -X POST -H 'Content-Type: application/json' \
   -d '{"environment":"production","targetUrl":"https://prod.example.com","authorized":true,"destructiveTestingRequested":true}' \
@@ -1591,6 +1656,13 @@ foreign_sec_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w 
 if [[ "${foreign_sec_code}" != "404" ]]; then
   rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
   echo "FAIL: expected 404 for outsider security scan access, got ${foreign_sec_code}" >&2
+  exit 1
+fi
+foreign_sec_findings_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/security-scans/${sec_scan_id}/findings")"
+if [[ "${foreign_sec_findings_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider security findings access, got ${foreign_sec_findings_code}" >&2
   exit 1
 fi
 

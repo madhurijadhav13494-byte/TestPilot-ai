@@ -6,12 +6,14 @@ import {
   HttpStatus,
   Param,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
 import { type AuthenticatedRequest, SessionAuthGuard } from '../auth';
 import { SecurityService } from './security.service';
 import type {
+  SecurityFindingsResponse,
   SecurityReport,
   SecurityScanListResponse,
   SecurityScanResponse,
@@ -61,5 +63,22 @@ export class SecurityController {
     @Req() req: AuthenticatedRequest,
   ): Promise<SecurityReport> {
     return this.securityService.getSecurityReport(req.authSession!.user.id, id);
+  }
+
+  @Get('security-scans/:id/findings')
+  getSecurityFindings(
+    @Param('id') id: string,
+    @Query('severity') severity: string | undefined,
+    @Query('category') category: string | undefined,
+    @Query('scanner') scanner: string | undefined,
+    @Query('kind') kind: string | undefined,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<SecurityFindingsResponse> {
+    return this.securityService.getSecurityFindings(req.authSession!.user.id, id, {
+      severity,
+      category,
+      scanner,
+      kind,
+    });
   }
 }

@@ -10,9 +10,11 @@ import { OrganizationsService } from '../organizations';
 import {
   ALL_SECURITY_SCANNERS,
   getSecurityAdapter,
+  listSecurityScannerDescriptors,
   type EnabledSecurityScanner,
 } from './adapters';
 import {
+  SECURITY_CHECK_AREAS,
   sortFindingsBySeverity,
   type SecurityFinding,
   type SecurityFindingCategory,
@@ -25,13 +27,19 @@ import {
   type SecurityEnvironment,
   type SecurityExecutionPolicyDecision,
 } from './policy';
-import { createSecurityScanSchema } from './security.schemas';
+import {
+  createSecurityScanSchema,
+  securityFindingsFilterSchema,
+} from './security.schemas';
 import type {
+  SecurityCheckCoverageItem,
+  SecurityFindingsResponse,
   SecurityReport,
   SecurityScanListResponse,
   SecurityScanResponse,
   SecurityScanStatus,
   SecurityScanSummary,
+  SecurityScannerResult,
 } from './security.types';
 
 interface SecurityScanRow {
@@ -47,7 +55,7 @@ interface SecurityScanRow {
   scanners: string[] | null;
   policy: SecurityExecutionPolicyDecision | null;
   summary: SecurityScanSummary | null;
-  report: SecurityReport | null;
+  report: Partial<SecurityReport> | null;
   error: string | null;
   started_at: Date | string;
   finished_at: Date | string | null;
@@ -120,12 +128,63 @@ function summarizeFindings(findings: SecurityFinding[]): SecurityScanSummary {
   };
 }
 
+function buildScannerResults(
+  enabledScanners: EnabledSecurityScanner[],
+  status: SecurityScanStatus,
+  findings: SecurityFinding[],
+): SecurityScannerResult[] {
+  const enabledSet = new Set<EnabledSecurityScanner>(enabledScanners);
+  const descriptors = listSecurityScannerDescriptors();
+  return descriptors.map((desc) => {
+    const scannerFindings = findings.filter((f) => f.scanner === desc.name);
+    const scannerStatus: SecurityScannerResult['status'] = !enabledSet.has(desc.name)
+      ? 'skipped'
+      : status === 'blocked'
+        ? 'blocked'
+        : 'completed';
+    return {
+      scanner: desc.name,
+      status: scannerStatus,
+      command: desc.command,
+      description: desc.description,
+      categoriesCovered: desc.categoriesCovered,
+      findingsCount: scannerFindings.length,
+    };
+  });
+}
+
+function buildCheckCoverage(
+  enabledScanners: EnabledSecurityScanner[],
+  status: SecurityScanStatus,
+  findings: SecurityFinding[],
+): SecurityCheckCoverageItem[] {
+  const enabledSet = new Set<EnabledSecurityScanner>(enabledScanners);
+  return SECURITY_CHECK_AREAS.map((area) => {
+    const matching = findings.filter((f) => area.categories.includes(f.category));
+    const confirmedCount = matching.filter((f) => f.kind === 'confirmed_failure').length;
+    const aiPotentialCount = matching.filter((f) => f.kind === 'ai_potential').length;
+    const checked =
+      status !== 'blocked' && area.scanners.some((scanner) => enabledSet.has(scanner));
+    return {
+      key: area.key,
+      label: area.label,
+      checked,
+      scanners: [...area.scanners],
+      findingsCount: matching.length,
+      confirmedCount,
+      aiPotentialCount,
+    };
+  });
+}
+
 function buildSecurityReport(
   scanId: string,
   status: SecurityScanStatus,
   policy: SecurityExecutionPolicyDecision,
   summary: SecurityScanSummary,
   findings: SecurityFinding[],
+  scannerResults: SecurityScannerResult[],
+  checkCoverage: SecurityCheckCoverageItem[],
 ): SecurityReport {
   const uniqueRemediations = Array.from(
     new Set(findings.map((f) => f.remediation).filter(Boolean)),
@@ -143,7 +202,10 @@ function buildSecurityReport(
     environment: policy.environment,
     safeMode: policy.safeMode,
     destructiveTestingBlocked: policy.destructiveTestingBlocked,
+    nonDestructiveGuaranteed: true,
     summary,
+    scannerResults,
+    checkCoverage,
     topRecommendations:
       uniqueRemediations.length > 0
         ? uniqueRemediations
@@ -180,21 +242,51 @@ function toResponse(row: SecurityScanRow, findings: SecurityFinding[]): Security
       ? row.scanners
       : [...ALL_SECURITY_SCANNERS]
   ) as EnabledSecurityScanner[];
-  const policy: SecurityExecutionPolicyDecision = row.policy ?? {
-    allowed: true,
-    environment: (row.environment as SecurityEnvironment) || 'staging',
-    authorized: false,
-    authorizedBy: null,
-    destructiveTestingBlocked: false,
-    safeMode: 'passive_static_only',
-    reasons: [],
-    targetHost: null,
-    evaluatedAt: toIso(row.started_at) ?? new Date().toISOString(),
-  };
+  const policy: SecurityExecutionPolicyDecision = row.policy
+    ? { nonDestructiveGuaranteed: true, ...row.policy }
+    : {
+        allowed: true,
+        environment: (row.environment as SecurityEnvironment) || 'staging',
+        authorized: false,
+        authorizedBy: null,
+        destructiveTestingBlocked: false,
+        nonDestructiveGuaranteed: true,
+        safeMode: 'passive_static_only',
+        reasons: [],
+        targetHost: null,
+        evaluatedAt: toIso(row.started_at) ?? new Date().toISOString(),
+      };
   const sorted = sortFindingsBySeverity(findings);
   const summary = row.summary ?? summarizeFindings(sorted);
   const status = (row.status as SecurityScanStatus) || 'completed';
-  const report = row.report ?? buildSecurityReport(row.id, status, policy, summary, sorted);
+  const scannerResults =
+    Array.isArray(row.report?.scannerResults) && row.report.scannerResults.length > 0
+      ? row.report.scannerResults
+      : buildScannerResults(scanners, status, sorted);
+  const checkCoverage =
+    Array.isArray(row.report?.checkCoverage) && row.report.checkCoverage.length > 0
+      ? row.report.checkCoverage
+      : buildCheckCoverage(scanners, status, sorted);
+  const generatedReport = buildSecurityReport(
+    row.id,
+    status,
+    policy,
+    summary,
+    sorted,
+    scannerResults,
+    checkCoverage,
+  );
+  const report: SecurityReport = row.report
+    ? {
+        ...generatedReport,
+        ...row.report,
+        scanId: row.report.scanId ?? row.id,
+        status: row.report.status ?? status,
+        nonDestructiveGuaranteed: true,
+        scannerResults,
+        checkCoverage,
+      }
+    : generatedReport;
 
   return {
     id: row.id,
@@ -210,6 +302,8 @@ function toResponse(row: SecurityScanRow, findings: SecurityFinding[]): Security
     scanners,
     policy,
     summary,
+    scannerResults,
+    checkCoverage,
     report,
     findings: sorted,
     error: row.error ?? null,
@@ -299,6 +393,8 @@ export class SecurityService {
         cveId: null,
       };
       const summary = summarizeFindings([blockedFinding]);
+      const scannerResults = buildScannerResults(input.scanners, 'blocked', []);
+      const checkCoverage = buildCheckCoverage(input.scanners, 'blocked', []);
       const insertBlocked = await this.database.query<SecurityScanRow>(
         `INSERT INTO security_scans (
           organization_id, repository_id, triggered_by, environment, target_url,
@@ -318,7 +414,15 @@ export class SecurityService {
           JSON.stringify(policy),
           JSON.stringify(summary),
           JSON.stringify(
-            buildSecurityReport('pending', 'blocked', policy, summary, [blockedFinding]),
+            buildSecurityReport(
+              'pending',
+              'blocked',
+              policy,
+              summary,
+              [blockedFinding],
+              scannerResults,
+              checkCoverage,
+            ),
           ),
           policy.reasons.join(' '),
         ],
@@ -339,6 +443,8 @@ export class SecurityService {
         policy,
         summary,
         findingRow,
+        scannerResults,
+        checkCoverage,
       );
       await this.database.query(
         `UPDATE security_scans SET report = $1::jsonb WHERE id = $2`,
@@ -360,6 +466,8 @@ export class SecurityService {
     }
     const sorted = sortFindingsBySeverity(collected);
     const summary = summarizeFindings(sorted);
+    const scannerResults = buildScannerResults(input.scanners, 'completed', sorted);
+    const checkCoverage = buildCheckCoverage(input.scanners, 'completed', sorted);
 
     const insertRes = await this.database.query<SecurityScanRow>(
       `INSERT INTO security_scans (
@@ -379,7 +487,17 @@ export class SecurityService {
         JSON.stringify(input.scanners),
         JSON.stringify(policy),
         JSON.stringify(summary),
-        JSON.stringify(buildSecurityReport('pending', 'completed', policy, summary, sorted)),
+        JSON.stringify(
+          buildSecurityReport(
+            'pending',
+            'completed',
+            policy,
+            summary,
+            sorted,
+            scannerResults,
+            checkCoverage,
+          ),
+        ),
       ],
     );
     const scanRow = insertRes.rows[0];
@@ -399,6 +517,8 @@ export class SecurityService {
       policy,
       summary,
       persistedFindings,
+      scannerResults,
+      checkCoverage,
     );
     await this.database.query(
       `UPDATE security_scans SET report = $1::jsonb WHERE id = $2`,
@@ -464,14 +584,23 @@ export class SecurityService {
        LIMIT 50`,
       [repo.id, repo.organization_id],
     );
-    const scans: SecurityScanResponse[] = [];
-    for (const row of scansRes.rows) {
-      const findingsRes = await this.database.query<SecurityFindingRow>(
-        `SELECT * FROM security_findings WHERE scan_id = $1 ORDER BY created_at ASC`,
-        [row.id],
-      );
-      scans.push(toResponse(row, findingsRes.rows.map(toFinding)));
+    if (scansRes.rows.length === 0) {
+      return { repositoryId: repo.id, scans: [] };
     }
+    const scanIds = scansRes.rows.map((row) => row.id);
+    const findingsRes = await this.database.query<SecurityFindingRow>(
+      `SELECT * FROM security_findings WHERE scan_id = ANY($1::uuid[]) ORDER BY created_at ASC`,
+      [scanIds],
+    );
+    const findingsByScan = new Map<string, SecurityFinding[]>();
+    for (const row of findingsRes.rows) {
+      const bucket = findingsByScan.get(row.scan_id) ?? [];
+      bucket.push(toFinding(row));
+      findingsByScan.set(row.scan_id, bucket);
+    }
+    const scans = scansRes.rows.map((row) =>
+      toResponse(row, findingsByScan.get(row.id) ?? []),
+    );
     return { repositoryId: repo.id, scans };
   }
 
@@ -505,5 +634,44 @@ export class SecurityService {
   ): Promise<SecurityReport> {
     const scan = await this.getSecurityScan(actorUserId, rawScanId);
     return scan.report;
+  }
+
+  async getSecurityFindings(
+    actorUserId: string,
+    rawScanId: string,
+    rawQuery: unknown = {},
+  ): Promise<SecurityFindingsResponse> {
+    const normalizedQuery =
+      rawQuery && typeof rawQuery === 'object'
+        ? Object.fromEntries(
+            Object.entries(rawQuery as Record<string, unknown>).filter(
+              ([, v]) => v !== '' && v !== undefined && v !== null,
+            ),
+          )
+        : {};
+    const parsed = securityFindingsFilterSchema.safeParse(normalizedQuery);
+    if (!parsed.success) {
+      const details = parsed.error.issues.map((i) => i.message);
+      throw new BadRequestException({
+        message: details[0] ?? 'Invalid findings filter parameter',
+        errors: details,
+      });
+    }
+    const filters = parsed.data;
+    const scan = await this.getSecurityScan(actorUserId, rawScanId);
+    const filtered = scan.findings.filter((f) => {
+      if (filters.severity && f.severity !== filters.severity) return false;
+      if (filters.category && f.category !== filters.category) return false;
+      if (filters.scanner && f.scanner !== filters.scanner) return false;
+      if (filters.kind && f.kind !== filters.kind) return false;
+      return true;
+    });
+    return {
+      scanId: scan.id,
+      totalFindings: scan.findings.length,
+      filteredCount: filtered.length,
+      filters,
+      findings: filtered,
+    };
   }
 }

@@ -3,6 +3,7 @@ import {
   SECRET_RULES,
   SEMGREP_RULES,
   type SecurityFinding,
+  type SecurityFindingCategory,
   type SecurityScanInputs,
   type SecurityScannerName,
 } from '../findings';
@@ -10,7 +11,16 @@ import {
 export interface SecurityScannerAdapter {
   readonly name: Exclude<SecurityScannerName, 'policy-engine'>;
   readonly command: string[];
+  readonly description: string;
+  readonly categoriesCovered: readonly SecurityFindingCategory[];
   scan(inputs: SecurityScanInputs): SecurityFinding[];
+}
+
+export interface SecurityScannerDescriptor {
+  name: EnabledSecurityScanner;
+  command: string[];
+  description: string;
+  categoriesCovered: SecurityFindingCategory[];
 }
 
 const KNOWN_OSV_VULNS: Array<{
@@ -45,11 +55,52 @@ const KNOWN_OSV_VULNS: Array<{
     title: 'Prototype pollution vulnerability in minimist',
     remediation: 'Upgrade minimist to >= 1.2.6.',
   },
+  {
+    pkg: 'jsonwebtoken',
+    affectedPrefix: ['8.5.0', '8.5.1'],
+    cveId: 'CVE-2022-23529',
+    severity: 'high',
+    title: 'Improper secret key validation in jsonwebtoken',
+    remediation: 'Upgrade jsonwebtoken to >= 9.0.0.',
+  },
+  {
+    pkg: 'express',
+    affectedPrefix: ['4.17.0', '4.17.1', '4.18.2'],
+    cveId: 'CVE-2024-29041',
+    severity: 'medium',
+    title: 'Open redirect vulnerability in express',
+    remediation: 'Upgrade express to >= 4.19.2.',
+  },
+  {
+    pkg: 'tar',
+    affectedPrefix: ['6.1.0', '6.1.11'],
+    cveId: 'CVE-2021-37713',
+    severity: 'high',
+    title: 'Arbitrary file creation/overwrite in tar',
+    remediation: 'Upgrade tar to >= 6.1.13.',
+  },
+  {
+    pkg: 'semver',
+    affectedPrefix: ['7.3.5', '7.3.7'],
+    cveId: 'CVE-2022-25883',
+    severity: 'high',
+    title: 'Regular expression denial of service in semver',
+    remediation: 'Upgrade semver to >= 7.5.2.',
+  },
 ];
 
 export class SemgrepAdapter implements SecurityScannerAdapter {
   readonly name = 'semgrep' as const;
   readonly command = ['semgrep', '--config', 'auto', '--json', '.'];
+  readonly description =
+    'Static application security testing for SQLi, XSS, auth/authz flaws, insecure configs, and dangerous code patterns.';
+  readonly categoriesCovered: readonly SecurityFindingCategory[] = [
+    'sql_injection',
+    'xss',
+    'auth',
+    'insecure_config',
+    'other',
+  ];
 
   scan(inputs: SecurityScanInputs): SecurityFinding[] {
     return scanLinesWithRules(
@@ -64,6 +115,9 @@ export class SemgrepAdapter implements SecurityScannerAdapter {
 export class GitleaksAdapter implements SecurityScannerAdapter {
   readonly name = 'gitleaks' as const;
   readonly command = ['gitleaks', 'detect', '--source', '.', '--report-format', 'json', '--no-git'];
+  readonly description =
+    'Secret scanning for hardcoded API keys, tokens, private keys, and credentials with automatic evidence redaction.';
+  readonly categoriesCovered: readonly SecurityFindingCategory[] = ['secret'];
 
   scan(inputs: SecurityScanInputs): SecurityFinding[] {
     return scanLinesWithRules(
@@ -78,6 +132,9 @@ export class GitleaksAdapter implements SecurityScannerAdapter {
 export class OsvScannerAdapter implements SecurityScannerAdapter {
   readonly name = 'osv-scanner' as const;
   readonly command = ['osv-scanner', '--format', 'json', '-r', '.'];
+  readonly description =
+    'Dependency vulnerability scanning against known OSV/CVE advisories across package manifests.';
+  readonly categoriesCovered: readonly SecurityFindingCategory[] = ['dependency_vulnerability'];
 
   scan(inputs: SecurityScanInputs): SecurityFinding[] {
     const findings: SecurityFinding[] = [];
@@ -118,13 +175,19 @@ export class OsvScannerAdapter implements SecurityScannerAdapter {
 export class TrivyAdapter implements SecurityScannerAdapter {
   readonly name = 'trivy' as const;
   readonly command = ['trivy', 'fs', '--format', 'json', '--severity', 'MEDIUM,HIGH,CRITICAL', '.'];
+  readonly description =
+    'Container and IaC misconfiguration scanning for Dockerfiles, Compose files, and unpinned image tags.';
+  readonly categoriesCovered: readonly SecurityFindingCategory[] = [
+    'insecure_config',
+    'container_vulnerability',
+  ];
 
   scan(inputs: SecurityScanInputs): SecurityFinding[] {
     const findings: SecurityFinding[] = [];
     let seq = 1;
     for (const file of inputs.sourceFiles ?? []) {
+      const lines = file.content.split(/\r?\n/);
       if (/dockerfile/i.test(file.path)) {
-        const lines = file.content.split(/\r?\n/);
         const hasUser = lines.some((l) => /^\s*USER\s+(?!root\b)\S+/i.test(l));
         if (!hasUser) {
           findings.push({
@@ -155,7 +218,8 @@ export class TrivyAdapter implements SecurityScannerAdapter {
               kind: 'ai_potential',
               severity: 'medium',
               title: 'Unpinned container base image tag (:latest)',
-              description: 'Using the mutable :latest tag can introduce unverified vulnerabilities across builds.',
+              description:
+                'Using the mutable :latest tag can introduce unverified vulnerabilities across builds.',
               filePath: file.path,
               lineStart: idx + 1,
               lineEnd: idx + 1,
@@ -164,6 +228,90 @@ export class TrivyAdapter implements SecurityScannerAdapter {
               remediation: 'Pin base images to an explicit version tag or SHA256 digest.',
               confidence: 0.85,
               ruleId: 'AVD-DS-0001',
+              cveId: null,
+            });
+          }
+          if (/^\s*EXPOSE\s+22\b/i.test(line)) {
+            findings.push({
+              id: `trivy-${seq++}`,
+              scanner: 'trivy',
+              category: 'insecure_config',
+              kind: 'confirmed_failure',
+              severity: 'medium',
+              title: 'SSH port 22 exposed in container image',
+              description: 'Exposing SSH inside containers expands attack surface and complicates auditing.',
+              filePath: file.path,
+              lineStart: idx + 1,
+              lineEnd: idx + 1,
+              reproduction: `Inspect ${file.path}:${idx + 1}.`,
+              evidence: [line.trim()],
+              remediation: 'Remove EXPOSE 22 and use platform exec/debugging channels instead.',
+              confidence: 0.9,
+              ruleId: 'AVD-DS-0010',
+              cveId: null,
+            });
+          }
+          if (/\b(?:curl|wget)\b[^|\n]*\|\s*(?:sh|bash)\b/i.test(line)) {
+            findings.push({
+              id: `trivy-${seq++}`,
+              scanner: 'trivy',
+              category: 'insecure_config',
+              kind: 'ai_potential',
+              severity: 'high',
+              title: 'Unverified remote script piped to shell in Dockerfile',
+              description: 'Piping remote downloads directly into a shell risks supply-chain tampering.',
+              filePath: file.path,
+              lineStart: idx + 1,
+              lineEnd: idx + 1,
+              reproduction: `Inspect ${file.path}:${idx + 1}.`,
+              evidence: [line.trim().slice(0, 200)],
+              remediation: 'Download artifacts, verify checksums/signatures, then execute.',
+              confidence: 0.86,
+              ruleId: 'AVD-DS-0013',
+              cveId: null,
+            });
+          }
+        });
+      }
+      if (/docker-compose.*\.ya?ml$|compose\.ya?ml$/i.test(file.path)) {
+        lines.forEach((line, idx) => {
+          if (/^\s*privileged\s*:\s*true\b/i.test(line)) {
+            findings.push({
+              id: `trivy-${seq++}`,
+              scanner: 'trivy',
+              category: 'insecure_config',
+              kind: 'confirmed_failure',
+              severity: 'critical',
+              title: 'Privileged container enabled in Docker Compose',
+              description: 'Running a container with privileged: true grants near-host root capabilities.',
+              filePath: file.path,
+              lineStart: idx + 1,
+              lineEnd: idx + 1,
+              reproduction: `Inspect ${file.path}:${idx + 1}.`,
+              evidence: [line.trim()],
+              remediation: 'Remove privileged: true and grant only minimal Linux capabilities.',
+              confidence: 0.95,
+              ruleId: 'AVD-KSV-0017',
+              cveId: null,
+            });
+          }
+          if (/^\s*image\s*:\s*['"]?\S+:latest['"]?\s*$/i.test(line)) {
+            findings.push({
+              id: `trivy-${seq++}`,
+              scanner: 'trivy',
+              category: 'container_vulnerability',
+              kind: 'ai_potential',
+              severity: 'medium',
+              title: 'Unpinned :latest image tag in Docker Compose',
+              description: 'Mutable :latest tags lead to non-reproducible and potentially vulnerable deployments.',
+              filePath: file.path,
+              lineStart: idx + 1,
+              lineEnd: idx + 1,
+              reproduction: `Inspect ${file.path}:${idx + 1}.`,
+              evidence: [line.trim()],
+              remediation: 'Pin Compose service images to a specific version or digest.',
+              confidence: 0.84,
+              ruleId: 'TRIVY-UNPINNED-TAG',
               cveId: null,
             });
           }
@@ -214,4 +362,16 @@ const ADAPTER_REGISTRY: Record<EnabledSecurityScanner, SecurityScannerAdapter> =
 
 export function getSecurityAdapter(name: EnabledSecurityScanner): SecurityScannerAdapter {
   return ADAPTER_REGISTRY[name];
+}
+
+export function listSecurityScannerDescriptors(): SecurityScannerDescriptor[] {
+  return ALL_SECURITY_SCANNERS.map((name) => {
+    const adapter = ADAPTER_REGISTRY[name];
+    return {
+      name,
+      command: [...adapter.command],
+      description: adapter.description,
+      categoriesCovered: [...adapter.categoriesCovered],
+    };
+  });
 }

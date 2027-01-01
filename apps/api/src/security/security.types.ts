@@ -1,5 +1,6 @@
 import type { EnabledSecurityScanner } from './adapters';
 import type {
+  SecurityCheckAreaKey,
   SecurityFinding,
   SecurityFindingCategory,
   SecuritySeverity,
@@ -15,6 +16,25 @@ export type SecurityScanStatus =
   | 'completed'
   | 'blocked'
   | 'failed';
+
+export interface SecurityScannerResult {
+  scanner: EnabledSecurityScanner;
+  status: 'completed' | 'blocked' | 'skipped';
+  command: string[];
+  description: string;
+  categoriesCovered: SecurityFindingCategory[];
+  findingsCount: number;
+}
+
+export interface SecurityCheckCoverageItem {
+  key: SecurityCheckAreaKey;
+  label: string;
+  checked: boolean;
+  scanners: EnabledSecurityScanner[];
+  findingsCount: number;
+  confirmedCount: number;
+  aiPotentialCount: number;
+}
 
 export interface SecurityScanSummary {
   totalFindings: number;
@@ -33,7 +53,10 @@ export interface SecurityReport {
   environment: SecurityEnvironment;
   safeMode: SecurityExecutionPolicyDecision['safeMode'];
   destructiveTestingBlocked: boolean;
+  nonDestructiveGuaranteed?: boolean;
   summary: SecurityScanSummary;
+  scannerResults: SecurityScannerResult[];
+  checkCoverage: SecurityCheckCoverageItem[];
   topRecommendations: string[];
   generatedAt: string;
 }
@@ -52,6 +75,8 @@ export interface SecurityScanResponse {
   scanners: EnabledSecurityScanner[];
   policy: SecurityExecutionPolicyDecision;
   summary: SecurityScanSummary;
+  scannerResults: SecurityScannerResult[];
+  checkCoverage: SecurityCheckCoverageItem[];
   report: SecurityReport;
   findings: SecurityFinding[];
   error: string | null;
@@ -64,4 +89,17 @@ export interface SecurityScanResponse {
 export interface SecurityScanListResponse {
   repositoryId: string;
   scans: SecurityScanResponse[];
+}
+
+export interface SecurityFindingsResponse {
+  scanId: string;
+  totalFindings: number;
+  filteredCount: number;
+  filters: {
+    severity?: SecuritySeverity;
+    category?: SecurityFindingCategory;
+    scanner?: string;
+    kind?: SecurityFinding['kind'];
+  };
+  findings: SecurityFinding[];
 }

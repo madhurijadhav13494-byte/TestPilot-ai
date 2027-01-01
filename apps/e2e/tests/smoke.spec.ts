@@ -416,13 +416,18 @@ test.describe('TesyPilot AI platform smoke', () => {
     await expect(page.getByTestId('performance-explicit-comparison')).toBeVisible();
     await expect(page.getByTestId('performance-explicit-comparison-table')).toBeVisible();
 
-    // Navigate to Security from sidebar, run a scan, and verify findings list
+    // Navigate to Security from sidebar, run a scan, verify policy/scanners/coverage, and filter findings
     await page.getByTestId('sidebar-link-security').click();
     await expect(page).toHaveURL(/\/security$/);
     await expect(page.getByTestId('module-page-security')).toBeVisible();
     await page.getByTestId('run-security-scan-button').click();
+    await expect(page.getByTestId('security-policy-card')).toBeVisible();
+    await expect(page.getByTestId('security-scanners-card')).toBeVisible();
+    await expect(page.getByTestId('security-check-coverage-card')).toBeVisible();
     await expect(page.getByTestId('security-report-card')).toBeVisible();
     await expect(page.getByTestId('security-findings-list')).toBeVisible();
+    await page.getByTestId('security-filter-scanner').selectOption('osv-scanner');
+    await expect(page.getByTestId('security-findings-list')).toContainText('CVE-2021-23337');
 
     // Navigate to Quality Dashboard from sidebar and verify all twelve sections and filters render
     await page.getByTestId('sidebar-link-dashboard').click();
