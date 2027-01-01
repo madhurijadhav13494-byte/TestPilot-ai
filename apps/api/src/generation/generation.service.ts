@@ -3,6 +3,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import type {
   DetectedConventions,
@@ -12,6 +13,7 @@ import type {
   ParsedFunction,
 } from '../analysis';
 import { DatabaseService } from '../common/database';
+import { MetricsService } from '../common/monitoring';
 import { assertValidOrganizationId } from '../common/rbac';
 import { OrganizationsService } from '../organizations';
 import { createTestGenerationSchema, reviewTestGenerationSchema } from './generation.schemas';
@@ -101,6 +103,7 @@ export class GenerationService {
   constructor(
     private readonly database: DatabaseService,
     private readonly organizationsService: OrganizationsService,
+    @Optional() private readonly metrics?: MetricsService,
   ) {}
 
   private async getAccessibleRepo(actorUserId: string, rawRepositoryId: string) {
@@ -220,7 +223,53 @@ export class GenerationService {
       ],
     );
 
-    return toGenerationResponse(insertRes.rows[0]);
+    const created = insertRes.rows[0];
+    if (this.metrics) {
+      const record = this.metrics.recordTelemetryEvent({
+        eventType: 'ai_action',
+        action: 'generation.generate_tests',
+        organizationId: repo.organization_id,
+        actorUserId,
+        resourceId: created.id,
+        status: 'completed',
+        durationMs: 0,
+        metadata: {
+          repositoryId: repo.id,
+          framework: generated.conventionsUsed.framework,
+          language: generated.conventionsUsed.primaryLanguage,
+          categories,
+          generatedCount: pipelineResult.tests.length,
+          validationStatus: pipelineResult.report.status,
+        },
+      });
+      try {
+        await this.database.query(
+          `INSERT INTO telemetry_events (
+             trace_id, span_id, event_type, action, service,
+             organization_id, actor_user_id, resource_id, status,
+             duration_ms, metadata, retention_days, retention_until
+           )
+           VALUES ($1, $2, 'ai_action', $3, 'api', $4, $5, $6, $7, $8, $9::jsonb, $10, $11)`,
+          [
+            record.traceId,
+            record.spanId,
+            record.action,
+            record.organizationId,
+            record.actorUserId,
+            record.resourceId,
+            record.status,
+            record.durationMs,
+            JSON.stringify(record.metadata),
+            record.retentionDays,
+            record.retentionUntil,
+          ],
+        );
+      } catch {
+        // Non-fatal: in-memory metrics and structured logs still capture telemetry.
+      }
+    }
+
+    return toGenerationResponse(created);
   }
 
   async listGenerations(

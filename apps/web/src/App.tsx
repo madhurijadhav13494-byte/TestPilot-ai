@@ -372,6 +372,57 @@ interface NfrCompliancePayload {
     meetsTarget: boolean;
     status: 'ok' | 'degraded';
   };
+  workerScaling?: {
+    requirement: 'NFR-008';
+    minConcurrentTarget: number;
+    configuredMaxContainers: number;
+    activeWorkers: number;
+    runningJobs: number;
+    queuedJobs: number;
+    claimStrategy: string;
+    statelessWorker: boolean;
+    meetsTarget: boolean;
+    status: 'ok' | 'degraded';
+  };
+  accessibility?: {
+    requirement: 'NFR-009';
+    standard: string;
+    skipNavigation: boolean;
+    keyboardFocusVisible: boolean;
+    semanticLandmarks: boolean;
+    ariaCurrentNavigation: boolean;
+    minTextContrastRatio: number;
+    status: 'ok';
+  };
+  observability?: {
+    requirement: 'NFR-010';
+    structuredLogging: boolean;
+    metricsEnabled: boolean;
+    tracingEnabled: boolean;
+    coversExecutions: boolean;
+    coversAiActions: boolean;
+    retentionDays: number;
+    minRetentionDays: number;
+    executionEventsCount: number;
+    aiActionEventsCount: number;
+    meetsTarget: boolean;
+    status: 'ok' | 'degraded';
+  };
+  backupRecovery?: {
+    requirement: 'NFR-011';
+    scheduleIntervalHours: number;
+    maxScheduleIntervalHours: number;
+    rtoHours: number;
+    maxRtoHours: number;
+    rpoHours: number;
+    maxRpoHours: number;
+    retentionDays: number;
+    backupCount: number;
+    recoveryRunbookAvailable: boolean;
+    recoveryRunbookPath: string;
+    meetsTarget: boolean;
+    status: 'ok' | 'degraded';
+  };
 }
 
 interface ApiHealthPayload {
@@ -1070,6 +1121,16 @@ export function App() {
 
   return (
     <div className="app-shell" data-testid="app-shell" data-theme={theme}>
+      <a
+        href="#main-content"
+        className="skip-link"
+        data-testid="skip-to-main-link"
+        onClick={() => {
+          document.getElementById('main-content')?.focus();
+        }}
+      >
+        Skip to main content
+      </a>
       <header className="app-header">
         <div className="app-header-inner">
           <div className="brand-group">
@@ -1104,6 +1165,7 @@ export function App() {
                 href="/"
                 className={route === '/' ? 'nav-link nav-link--active' : 'nav-link'}
                 data-testid="nav-overview"
+                aria-current={route === '/' ? 'page' : undefined}
                 onClick={(event) => {
                   event.preventDefault();
                   navigate('/');
@@ -1117,6 +1179,7 @@ export function App() {
                     href="/login"
                     className={route === '/login' ? 'nav-link nav-link--active' : 'nav-link'}
                     data-testid="nav-login"
+                    aria-current={route === '/login' ? 'page' : undefined}
                     onClick={(event) => {
                       event.preventDefault();
                       setAuthNotice(null);
@@ -1129,6 +1192,7 @@ export function App() {
                     href="/register"
                     className={route === '/register' ? 'nav-link nav-link--active' : 'nav-link'}
                     data-testid="nav-register"
+                    aria-current={route === '/register' ? 'page' : undefined}
                     onClick={(event) => {
                       event.preventDefault();
                       setAuthNotice(null);
@@ -1270,7 +1334,7 @@ export function App() {
           </div>
         </aside>
 
-        <main className="app-main" data-testid="app-content">
+        <main id="main-content" tabIndex={-1} className="app-main" data-testid="app-content">
           {authNotice && (
             <div className="auth-alert auth-alert--success" role="status" data-testid="auth-notice">
               <span>{authNotice}</span>
@@ -2072,6 +2136,8 @@ export function App() {
                     <div className="status-card-header">
                       <h3 className="feature-card-title">NFR &amp; SLA Compliance</h3>
                       <span
+                        role="status"
+                        aria-live="polite"
                         className={pillClass(
                           apiStatus === 'loading'
                             ? 'loading'
@@ -2126,6 +2192,38 @@ export function App() {
                         <dd data-testid="nfr-007-status">
                           {health?.nfr
                             ? `${health.nfr.availability.availabilityPercent}% / ≥ ${health.nfr.availability.targetPercent}% (${health.nfr.availability.monthlyErrorBudgetMinutes}m budget)`
+                            : '—'}
+                        </dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Worker Scaling (NFR-008)</dt>
+                        <dd data-testid="nfr-008-status">
+                          {health?.nfr?.workerScaling
+                            ? `${health.nfr.workerScaling.configuredMaxContainers} max containers / ≥ ${health.nfr.workerScaling.minConcurrentTarget} (${health.nfr.workerScaling.status})`
+                            : '—'}
+                        </dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Accessibility (NFR-009)</dt>
+                        <dd data-testid="nfr-009-status">
+                          {health?.nfr?.accessibility
+                            ? `${health.nfr.accessibility.standard} · Contrast ≥ ${health.nfr.accessibility.minTextContrastRatio}:1`
+                            : '—'}
+                        </dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Observability (NFR-010)</dt>
+                        <dd data-testid="nfr-010-status">
+                          {health?.nfr?.observability
+                            ? `Logs + Metrics + Traces · ${health.nfr.observability.retentionDays}d retention (${health.nfr.observability.status})`
+                            : '—'}
+                        </dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>Backup &amp; DR (NFR-011)</dt>
+                        <dd data-testid="nfr-011-status">
+                          {health?.nfr?.backupRecovery
+                            ? `Every ${health.nfr.backupRecovery.scheduleIntervalHours}h · RTO ${health.nfr.backupRecovery.rtoHours}h · RPO ${health.nfr.backupRecovery.rpoHours}h (${health.nfr.backupRecovery.status})`
                             : '—'}
                         </dd>
                       </div>

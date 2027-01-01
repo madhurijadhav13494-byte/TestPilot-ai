@@ -1,6 +1,21 @@
-import { BadRequestException, Body, Controller, Get, Header, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  Header,
+  HttpCode,
+  HttpStatus,
+  Post,
+  Query,
+} from '@nestjs/common';
 import { MetricsService } from './metrics.service';
-import type { DashboardSlaSnapshot, MetricsSnapshot } from './monitoring.types';
+import type {
+  DashboardSlaSnapshot,
+  MetricsSnapshot,
+  TelemetryEventType,
+  TelemetryResponse,
+} from './monitoring.types';
 
 @Controller('metrics')
 export class MonitoringController {
@@ -15,6 +30,31 @@ export class MonitoringController {
   @Header('Content-Type', 'text/plain; version=0.0.4; charset=utf-8')
   getPrometheusMetrics(): string {
     return this.metrics.toPrometheusText();
+  }
+
+  @Get('telemetry')
+  getTelemetry(
+    @Query('eventType') rawEventType?: string,
+    @Query('limit') rawLimit?: string,
+  ): TelemetryResponse {
+    let eventType: TelemetryEventType | undefined;
+    if (rawEventType !== undefined && rawEventType !== '') {
+      if (rawEventType !== 'execution' && rawEventType !== 'ai_action') {
+        throw new BadRequestException("eventType must be 'execution' or 'ai_action'");
+      }
+      eventType = rawEventType;
+    }
+
+    let limit: number | undefined;
+    if (rawLimit !== undefined && rawLimit !== '') {
+      const parsed = Number(rawLimit);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 100) {
+        throw new BadRequestException('limit must be an integer between 1 and 100');
+      }
+      limit = parsed;
+    }
+
+    return this.metrics.getTelemetryResponse({ eventType, limit });
   }
 
   @Post('dashboard-timing')

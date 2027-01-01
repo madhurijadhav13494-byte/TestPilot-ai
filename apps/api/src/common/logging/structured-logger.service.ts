@@ -13,6 +13,8 @@ export interface StructuredLogEntry {
   context: string;
   message: string;
   requestId?: string;
+  traceId?: string;
+  spanId?: string;
   trace?: string;
   meta?: Record<string, unknown>;
 }
@@ -79,6 +81,8 @@ export class StructuredLoggerService implements LoggerService {
     options?: {
       context?: string;
       requestId?: string;
+      traceId?: string;
+      spanId?: string;
       trace?: string;
       meta?: Record<string, unknown>;
     },
@@ -98,6 +102,12 @@ export class StructuredLoggerService implements LoggerService {
 
     if (options?.requestId) {
       entry.requestId = options.requestId;
+    }
+    if (options?.traceId) {
+      entry.traceId = options.traceId;
+    }
+    if (options?.spanId) {
+      entry.spanId = options.spanId;
     }
     if (options?.trace) {
       entry.trace = redactString(options.trace);

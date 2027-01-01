@@ -3,9 +3,11 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
   type OnModuleInit,
 } from '@nestjs/common';
 import { DatabaseService } from '../common/database';
+import { MetricsService } from '../common/monitoring';
 import { assertValidOrganizationId } from '../common/rbac';
 import { OrganizationsService } from '../organizations';
 import { defaultFrameworkAdapterRegistry } from './adapters';
@@ -196,6 +198,7 @@ export class ExecutionService implements OnModuleInit {
     private readonly database: DatabaseService,
     private readonly organizationsService: OrganizationsService,
     private readonly workerOrchestrator: WorkerOrchestratorService,
+    @Optional() private readonly metrics?: MetricsService,
   ) {}
 
   onModuleInit(): void {
@@ -234,6 +237,74 @@ export class ExecutionService implements OnModuleInit {
         job.error ?? null,
       ],
     );
+
+    await this.persistExecutionTelemetry({
+      action: 'execution.completed',
+      organizationId: job.organizationId,
+      actorUserId: job.createdBy,
+      resourceId: job.jobId,
+      status:
+        job.status === 'completed' ||
+        job.status === 'failed' ||
+        job.status === 'timeout' ||
+        job.status === 'cancelled'
+          ? job.status
+          : 'error',
+      durationMs: summaryPayload.durationMs,
+      metadata: {
+        workerId: job.workerId,
+        total: summaryPayload.total,
+        passed: summaryPayload.passed,
+        failed: summaryPayload.failed,
+      },
+    });
+  }
+
+  private async persistExecutionTelemetry(input: {
+    action: string;
+    organizationId: string;
+    actorUserId: string | null;
+    resourceId: string;
+    status: 'queued' | 'running' | 'completed' | 'failed' | 'timeout' | 'cancelled' | 'error';
+    durationMs: number;
+    metadata: Record<string, unknown>;
+  }): Promise<void> {
+    if (!this.metrics) return;
+    const record = this.metrics.recordTelemetryEvent({
+      eventType: 'execution',
+      action: input.action,
+      organizationId: input.organizationId,
+      actorUserId: input.actorUserId,
+      resourceId: input.resourceId,
+      status: input.status,
+      durationMs: input.durationMs,
+      metadata: input.metadata,
+    });
+    try {
+      await this.database.query(
+        `INSERT INTO telemetry_events (
+           trace_id, span_id, event_type, action, service,
+           organization_id, actor_user_id, resource_id, status,
+           duration_ms, metadata, retention_days, retention_until
+         )
+         VALUES ($1, $2, 'execution', $3, 'api', $4, $5, $6, $7, $8, $9::jsonb, $10, $11)`,
+        [
+          record.traceId,
+          record.spanId,
+          record.action,
+          record.organizationId,
+          record.actorUserId,
+          record.resourceId,
+          record.status,
+          record.durationMs,
+          JSON.stringify(record.metadata),
+          record.retentionDays,
+          record.retentionUntil,
+        ],
+      );
+    } catch {
+      // Non-fatal: in-memory metrics and structured logs still capture telemetry.
+    }
   }
 
   private async getAccessibleRepo(actorUserId: string, rawRepositoryId: string) {
@@ -410,6 +481,21 @@ export class ExecutionService implements OnModuleInit {
         }),
       ],
     );
+
+    await this.persistExecutionTelemetry({
+      action: 'execution.queued',
+      organizationId: createdRow.organization_id,
+      actorUserId,
+      resourceId: createdRow.id,
+      status: 'queued',
+      durationMs: 0,
+      metadata: {
+        environment: spec.id,
+        framework,
+        workerJobId: workerJob.jobId,
+        testTargetsCount: input.testTargets.length,
+      },
+    });
 
     return toExecutionResponse(createdRow);
   }

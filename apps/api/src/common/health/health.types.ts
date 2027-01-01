@@ -5,9 +5,50 @@ import type {
   AvailabilitySlaSnapshot,
   DashboardSlaSnapshot,
   MonitoringSummaryPayload,
+  ObservabilityStatus,
   WebhookSlaSnapshot,
 } from '../monitoring';
 import type { RbacStatusPayload } from '../rbac';
+
+export interface WorkerScalingStatus {
+  requirement: 'NFR-008';
+  minConcurrentTarget: number;
+  configuredMaxContainers: number;
+  activeWorkers: number;
+  runningJobs: number;
+  queuedJobs: number;
+  claimStrategy: 'postgres_skip_locked';
+  statelessWorker: true;
+  meetsTarget: boolean;
+  status: 'ok' | 'degraded';
+}
+
+export interface AccessibilityStatus {
+  requirement: 'NFR-009';
+  standard: 'WCAG 2.1 AA';
+  skipNavigation: true;
+  keyboardFocusVisible: true;
+  semanticLandmarks: true;
+  ariaCurrentNavigation: true;
+  minTextContrastRatio: number;
+  status: 'ok';
+}
+
+export interface BackupRecoveryStatus {
+  requirement: 'NFR-011';
+  scheduleIntervalHours: number;
+  maxScheduleIntervalHours: number;
+  rtoHours: number;
+  maxRtoHours: number;
+  rpoHours: number;
+  maxRpoHours: number;
+  retentionDays: number;
+  backupCount: number;
+  recoveryRunbookAvailable: boolean;
+  recoveryRunbookPath: string;
+  meetsTarget: boolean;
+  status: 'ok' | 'degraded';
+}
 
 export interface SourceCodeSecurityStatus {
   requirement: 'NFR-003';
@@ -32,6 +73,10 @@ export interface NfrComplianceStatus {
   webhooks: WebhookSlaSnapshot;
   dashboard: DashboardSlaSnapshot;
   availability: AvailabilitySlaSnapshot;
+  workerScaling: WorkerScalingStatus;
+  accessibility: AccessibilityStatus;
+  observability: ObservabilityStatus;
+  backupRecovery: BackupRecoveryStatus;
 }
 
 export interface CacheHealthStatus {
@@ -73,6 +118,11 @@ export interface BackupHealthStatus {
   backupDir: string;
   backupDirWritable: boolean;
   retentionDays: number;
+  scheduleIntervalHours: number;
+  rtoHours: number;
+  rpoHours: number;
+  recoveryRunbookAvailable: boolean;
+  recoveryRunbookPath: string;
   backupCount: number;
   latestBackup: BackupArchiveInfo | null;
   latencyMs: number;

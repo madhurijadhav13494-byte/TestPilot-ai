@@ -51,7 +51,7 @@ export const themeColors = {
     bgSidebar: palette.slate[900],
     textPrimary: palette.slate[900],
     textSecondary: palette.slate[600],
-    textMuted: palette.slate[500],
+    textMuted: palette.slate[600],
     textOnAccent: palette.white,
     textSidebar: palette.slate[200],
     textSidebarMuted: palette.slate[400],

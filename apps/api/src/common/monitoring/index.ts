@@ -1,6 +1,7 @@
 export {
   AVAILABILITY_WINDOW_DAYS,
   DASHBOARD_LOAD_SLA_P95_MS,
+  MIN_TELEMETRY_RETENTION_DAYS,
   MONTHLY_AVAILABILITY_TARGET_PERCENT,
   MONTHLY_ERROR_BUDGET_MINUTES,
   MetricsService,
@@ -19,7 +20,12 @@ export type {
   HttpMetricInput,
   MetricsSnapshot,
   MonitoringSummaryPayload,
+  ObservabilityStatus,
   RouteMetricSnapshot,
   SlaSnapshot,
+  TelemetryEventInput,
+  TelemetryEventRecord,
+  TelemetryEventType,
+  TelemetryResponse,
   WebhookSlaSnapshot,
 } from './monitoring.types';

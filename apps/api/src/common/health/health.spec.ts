@@ -168,6 +168,11 @@ describe('HealthModule', () => {
         scriptPath: 'db/backup/backup.sh',
         backupDirWritable: true,
         retentionDays: 14,
+        scheduleIntervalHours: 24,
+        rtoHours: 4,
+        rpoHours: 24,
+        recoveryRunbookAvailable: true,
+        recoveryRunbookPath: 'db/backup/RECOVERY.md',
         backupCount: 0,
         latestBackup: null,
       });
@@ -422,6 +427,97 @@ describe('HealthModule', () => {
       totalChecks: 200,
       successfulChecks: 200,
       availabilityPercent: 100,
+      meetsTarget: true,
+      status: 'ok',
+    });
+  });
+
+  it('reports NFR-008 through NFR-011 compliance using stored worker jobs and telemetry events', async () => {
+    const config = new ConfigService<EnvConfig, true>({
+      NODE_ENV: 'test',
+      REDIS_URL: 'redis://127.0.0.1:6379',
+      REDIS_HEALTH_TIMEOUT_MS: 500,
+      DATABASE_URL: 'postgresql://teatpilot:teatpilot@localhost:5432/teatpilot',
+      SESSION_SECRET: 'a-very-secure-session-secret-with-at-least-32-chars',
+      ARTIFACTS_DIR: tempDir,
+      BACKUP_DIR: join(tempDir, 'backups'),
+      BACKUP_RETENTION_DAYS: 14,
+      BACKUP_SCHEDULE_INTERVAL_HOURS: 24,
+      BACKUP_RTO_HOURS: 4,
+      BACKUP_RPO_HOURS: 24,
+      WORKER_MAX_CONCURRENT_CONTAINERS: 50,
+      TELEMETRY_RETENTION_DAYS: 90,
+    } as EnvConfig);
+    const database = {
+      checkHealth: vi.fn(async () => healthyDatabase),
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes('FROM availability_probes')) {
+          return { rows: [{ total: '200', successful: '200' }] };
+        }
+        if (sql.includes('FROM worker_jobs')) {
+          return { rows: [{ active_workers: '50', running_jobs: '50', queued_jobs: '12' }] };
+        }
+        if (sql.includes('FROM telemetry_events')) {
+          return { rows: [{ execution_count: '42', ai_action_count: '18' }] };
+        }
+        return { rows: [] };
+      }),
+    } as unknown as DatabaseService;
+    const rbac = {
+      getStatus: vi.fn(() => rbacStatus),
+    } as unknown as RbacService;
+
+    const controller = new HealthController(
+      new HealthService(config, database, rbac, new MetricsService(), new SecretsService(config)),
+    );
+    const res = createMockResponse();
+    const nfr = await controller.getNfrCompliance(res);
+
+    expect(res.status).toHaveBeenCalledWith(HttpStatus.OK);
+    expect(nfr.status).toBe('ok');
+    expect(nfr.workerScaling).toMatchObject({
+      requirement: 'NFR-008',
+      minConcurrentTarget: 50,
+      configuredMaxContainers: 50,
+      activeWorkers: 50,
+      runningJobs: 50,
+      queuedJobs: 12,
+      claimStrategy: 'postgres_skip_locked',
+      statelessWorker: true,
+      meetsTarget: true,
+      status: 'ok',
+    });
+    expect(nfr.accessibility).toMatchObject({
+      requirement: 'NFR-009',
+      standard: 'WCAG 2.1 AA',
+      skipNavigation: true,
+      keyboardFocusVisible: true,
+      semanticLandmarks: true,
+      ariaCurrentNavigation: true,
+      minTextContrastRatio: 4.5,
+      status: 'ok',
+    });
+    expect(nfr.observability).toMatchObject({
+      requirement: 'NFR-010',
+      structuredLogging: true,
+      metricsEnabled: true,
+      tracingEnabled: true,
+      coversExecutions: true,
+      coversAiActions: true,
+      retentionDays: 90,
+      minRetentionDays: 90,
+      executionEventsCount: 42,
+      aiActionEventsCount: 18,
+      meetsTarget: true,
+      status: 'ok',
+    });
+    expect(nfr.backupRecovery).toMatchObject({
+      requirement: 'NFR-011',
+      scheduleIntervalHours: 24,
+      rtoHours: 4,
+      rpoHours: 24,
+      recoveryRunbookAvailable: true,
+      recoveryRunbookPath: 'db/backup/RECOVERY.md',
       meetsTarget: true,
       status: 'ok',
     });

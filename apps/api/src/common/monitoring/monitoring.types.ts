@@ -97,6 +97,65 @@ export interface SlaSnapshot {
   availability: AvailabilitySlaSnapshot;
 }
 
+export type TelemetryEventType = 'execution' | 'ai_action';
+
+export interface TelemetryEventInput {
+  eventType: TelemetryEventType;
+  action: string;
+  organizationId?: string | null;
+  actorUserId?: string | null;
+  resourceId?: string | null;
+  status?: 'ok' | 'queued' | 'running' | 'completed' | 'failed' | 'timeout' | 'cancelled' | 'error';
+  durationMs?: number;
+  traceId?: string;
+  parentSpanId?: string;
+  metadata?: Record<string, unknown>;
+}
+
+export interface TelemetryEventRecord {
+  id: string;
+  traceId: string;
+  spanId: string;
+  parentSpanId?: string;
+  eventType: TelemetryEventType;
+  action: string;
+  service: 'api';
+  organizationId: string | null;
+  actorUserId: string | null;
+  resourceId: string | null;
+  status: string;
+  durationMs: number;
+  metadata: Record<string, unknown>;
+  retentionDays: number;
+  retentionUntil: string;
+  createdAt: string;
+}
+
+export interface ObservabilityStatus {
+  requirement: 'NFR-010';
+  structuredLogging: true;
+  metricsEnabled: true;
+  tracingEnabled: true;
+  coversExecutions: true;
+  coversAiActions: true;
+  retentionDays: number;
+  minRetentionDays: number;
+  executionEventsCount: number;
+  aiActionEventsCount: number;
+  meetsTarget: boolean;
+  status: 'ok' | 'degraded';
+}
+
+export interface TelemetryResponse {
+  status: 'ok' | 'degraded';
+  requirement: 'NFR-010';
+  retentionDays: number;
+  minRetentionDays: number;
+  executionEventsCount: number;
+  aiActionEventsCount: number;
+  events: TelemetryEventRecord[];
+}
+
 export interface MetricsSnapshot {
   status: 'ok';
   startedAt: string;
@@ -124,6 +183,15 @@ export interface MetricsSnapshot {
     hookCount: number;
     totalEmitted: number;
     recent: AlertEvent[];
+  };
+  telemetry: {
+    retentionDays: number;
+    minRetentionDays: number;
+    executionEventsTotal: number;
+    executionErrorsTotal: number;
+    aiActionEventsTotal: number;
+    aiActionErrorsTotal: number;
+    recentCount: number;
   };
   sla: SlaSnapshot;
 }

@@ -120,6 +120,46 @@ describe('StructuredLoggerService', () => {
     const logEntry = JSON.parse(writer.stdout[0]);
     expect(logEntry.requestId).toBe('trace-abc-001');
     expect(logEntry.context).toBe('HTTP');
+    expect(logEntry.traceId).toMatch(/^[0-9a-f]{32}$/);
+    expect(logEntry.spanId).toMatch(/^[0-9a-f]{16}$/);
+    expect(headers['X-Trace-Id']).toBe(logEntry.traceId);
+  });
+
+  it('propagates incoming W3C traceparent trace ID into structured logs (NFR-010)', () => {
+    const writer = createMemoryWriter();
+    const logger = new StructuredLoggerService(
+      new ConfigService<EnvConfig, true>({ NODE_ENV: 'test', LOG_LEVEL: 'info' } as EnvConfig),
+      writer,
+    );
+    const middleware = createRequestContextMiddleware(logger);
+
+    let finishHandler: (() => void) | undefined;
+    const req = {
+      method: 'POST',
+      originalUrl: '/api/v1/orgs/123e4567-e89b-12d3-a456-426614174000/worker-jobs',
+      headers: {
+        traceparent: '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01',
+      },
+    } as unknown as RequestWithContext;
+    const headers: Record<string, string> = {};
+    const res = {
+      statusCode: 202,
+      setHeader: vi.fn((key: string, value: string) => {
+        headers[key] = value;
+      }),
+      on: vi.fn((event: string, cb: () => void) => {
+        if (event === 'finish') finishHandler = cb;
+      }),
+    } as unknown as Response;
+
+    middleware(req, res, vi.fn() as NextFunction);
+    finishHandler?.();
+
+    expect(req.traceId).toBe('0af7651916cd43dd8448eb211c80319c');
+    expect(headers['X-Trace-Id']).toBe('0af7651916cd43dd8448eb211c80319c');
+    const logEntry = JSON.parse(writer.stdout[0]);
+    expect(logEntry.traceId).toBe('0af7651916cd43dd8448eb211c80319c');
+    expect(logEntry.spanId).toMatch(/^[0-9a-f]{16}$/);
   });
 
   it('generates a UUID when incoming x-request-id is invalid or missing', () => {

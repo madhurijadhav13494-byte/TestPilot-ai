@@ -1,15 +1,37 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import type { MetricsService } from '../monitoring';
 import type { StructuredLoggerService } from './structured-logger.service';
 
 export const REQUEST_ID_HEADER = 'x-request-id';
+export const TRACEPARENT_HEADER = 'traceparent';
 
 export interface RequestWithContext extends Request {
   requestId?: string;
+  traceId?: string;
+  spanId?: string;
 }
 
 const VALID_REQUEST_ID_PATTERN = /^[a-zA-Z0-9._:-]{1,128}$/;
+const TRACEPARENT_PATTERN = /^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$/i;
+
+export function resolveTraceContext(req: RequestWithContext): { traceId: string; spanId: string } {
+  const incoming = req.headers[TRACEPARENT_HEADER];
+  const candidate = Array.isArray(incoming) ? incoming[0] : incoming;
+  if (typeof candidate === 'string') {
+    const match = candidate.trim().match(TRACEPARENT_PATTERN);
+    if (match) {
+      return {
+        traceId: match[1].toLowerCase(),
+        spanId: randomBytes(8).toString('hex'),
+      };
+    }
+  }
+  return {
+    traceId: req.traceId ?? randomBytes(16).toString('hex'),
+    spanId: req.spanId ?? randomBytes(8).toString('hex'),
+  };
+}
 
 export function resolveRequestId(req: RequestWithContext): string {
   if (req.requestId) {
@@ -37,8 +59,12 @@ export function createRequestContextMiddleware(
 ) {
   return (req: RequestWithContext, res: Response, next: NextFunction): void => {
     const requestId = resolveRequestId(req);
+    const { traceId, spanId } = resolveTraceContext(req);
     req.requestId = requestId;
+    req.traceId = traceId;
+    req.spanId = spanId;
     res.setHeader('X-Request-Id', requestId);
+    res.setHeader('X-Trace-Id', traceId);
 
     const startedAt = process.hrtime.bigint();
 
@@ -59,6 +85,8 @@ export function createRequestContextMiddleware(
       logger.emit(level, `${req.method} ${route} ${statusCode}`, {
         context: 'HTTP',
         requestId,
+        traceId,
+        spanId,
         meta: {
           method: req.method,
           path: route,

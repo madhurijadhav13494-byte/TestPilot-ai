@@ -51,6 +51,17 @@ test.describe('TesyPilot AI platform smoke', () => {
     await expect(page.getByTestId('nfr-005-status')).toContainText('5000 ms');
     await expect(page.getByTestId('nfr-006-status')).toContainText('3000 ms');
     await expect(page.getByTestId('nfr-007-status')).toContainText('99.5%');
+    await expect(page.getByTestId('nfr-008-status')).toContainText('50 max containers');
+    await expect(page.getByTestId('nfr-009-status')).toContainText('WCAG 2.1 AA');
+    await expect(page.getByTestId('nfr-010-status')).toContainText('90d retention');
+    await expect(page.getByTestId('nfr-011-status')).toContainText('RTO 4h');
+
+    // NFR-009: Keyboard skip navigation and semantic landmarks
+    await expect(page.locator('html')).toHaveAttribute('lang', 'en');
+    await expect(page.getByTestId('skip-to-main-link')).toHaveAttribute('href', '#main-content');
+    await expect(page.getByRole('main')).toHaveAttribute('id', 'main-content');
+    await expect(page.getByTestId('nav-overview')).toHaveAttribute('aria-current', 'page');
+    await expect(page.locator('h1')).toHaveCount(1);
   });
 
   test('navigates between module empty pages through the sidebar layout shell', async ({
@@ -596,6 +607,7 @@ test.describe('TesyPilot AI platform smoke', () => {
     const apiHealthResponse = await request.get(apiHealthUrl);
     expect(apiHealthResponse.ok()).toBe(true);
     expect(apiHealthResponse.headers()['x-request-id']).toBeTruthy();
+    expect(apiHealthResponse.headers()['x-trace-id']).toBeTruthy();
     expect(apiHealthResponse.headers()['strict-transport-security']).toBeTruthy();
     expect(apiHealthResponse.headers()['x-content-type-options']).toBe('nosniff');
     const apiHealth = await apiHealthResponse.json();
@@ -709,6 +721,53 @@ test.describe('TesyPilot AI platform smoke', () => {
       webhooks: { requirement: 'NFR-005', slaTargetMs: 5000, asyncProcessing: true },
       dashboard: { requirement: 'NFR-006', targetP95Ms: 3000, withinSla: true },
       availability: { requirement: 'NFR-007', targetPercent: 99.5, monthlyErrorBudgetMinutes: 216 },
+      workerScaling: {
+        requirement: 'NFR-008',
+        minConcurrentTarget: 50,
+        claimStrategy: 'postgres_skip_locked',
+        statelessWorker: true,
+        meetsTarget: true,
+        status: 'ok',
+      },
+      accessibility: {
+        requirement: 'NFR-009',
+        standard: 'WCAG 2.1 AA',
+        skipNavigation: true,
+        keyboardFocusVisible: true,
+        semanticLandmarks: true,
+        status: 'ok',
+      },
+      observability: {
+        requirement: 'NFR-010',
+        structuredLogging: true,
+        metricsEnabled: true,
+        tracingEnabled: true,
+        coversExecutions: true,
+        coversAiActions: true,
+        minRetentionDays: 90,
+        meetsTarget: true,
+        status: 'ok',
+      },
+      backupRecovery: {
+        requirement: 'NFR-011',
+        maxScheduleIntervalHours: 24,
+        maxRtoHours: 4,
+        maxRpoHours: 24,
+        recoveryRunbookAvailable: true,
+        meetsTarget: true,
+        status: 'ok',
+      },
+    });
+
+    const telemetryUrl = apiBaseUrl
+      ? `${apiBaseUrl}/api/v1/metrics/telemetry`
+      : '/api/v1/metrics/telemetry';
+    const telemetryResponse = await request.get(telemetryUrl);
+    expect(telemetryResponse.ok()).toBe(true);
+    expect(await telemetryResponse.json()).toMatchObject({
+      status: 'ok',
+      requirement: 'NFR-010',
+      minRetentionDays: 90,
     });
 
     const timingUrl = apiBaseUrl

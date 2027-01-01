@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { Injectable, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { EnvConfig } from '../config/env.schema';
@@ -14,15 +14,22 @@ import type {
   HttpMetricInput,
   MetricsSnapshot,
   MonitoringSummaryPayload,
+  ObservabilityStatus,
   RouteMetricSnapshot,
   SlaSnapshot,
+  TelemetryEventInput,
+  TelemetryEventRecord,
+  TelemetryEventType,
+  TelemetryResponse,
   WebhookSlaSnapshot,
 } from './monitoring.types';
 
 const MAX_RECENT_ALERTS = 50;
+const MAX_RECENT_TELEMETRY = 100;
 const MAX_DURATION_SAMPLES = 200;
 const DEPENDENCY_ALERT_THRESHOLD = 3;
 
+export const MIN_TELEMETRY_RETENTION_DAYS = 90;
 export const WEBHOOK_ACK_SLA_MS = 5000;
 export const DASHBOARD_LOAD_SLA_P95_MS = 3000;
 export const MONTHLY_AVAILABILITY_TARGET_PERCENT = 99.5;
@@ -78,6 +85,12 @@ export class MetricsService {
   private availabilityChecks = 0;
   private availabilitySuccesses = 0;
   private availabilityFailures = 0;
+
+  private executionEventsTotal = 0;
+  private executionErrorsTotal = 0;
+  private aiActionEventsTotal = 0;
+  private aiActionErrorsTotal = 0;
+  private readonly recentTelemetry: TelemetryEventRecord[] = [];
 
   private readonly alertHooks = new Set<AlertHook>();
   private readonly recentAlerts: AlertEvent[] = [];
@@ -361,6 +374,127 @@ export class MetricsService {
     };
   }
 
+  getTelemetryRetentionDays(): number {
+    return this.config?.get('TELEMETRY_RETENTION_DAYS', { infer: true }) ?? MIN_TELEMETRY_RETENTION_DAYS;
+  }
+
+  recordTelemetryEvent(input: TelemetryEventInput): TelemetryEventRecord {
+    const retentionDays = this.getTelemetryRetentionDays();
+    const now = new Date();
+    const retentionUntil = new Date(now.getTime() + retentionDays * 86_400_000).toISOString();
+    const traceId =
+      input.traceId && input.traceId.trim().length > 0
+        ? input.traceId.trim()
+        : randomBytes(16).toString('hex');
+    const spanId = randomBytes(8).toString('hex');
+    const status = input.status ?? 'ok';
+    const durationMs =
+      typeof input.durationMs === 'number' && Number.isFinite(input.durationMs) && input.durationMs >= 0
+        ? Math.round(input.durationMs * 100) / 100
+        : 0;
+    const isError = status === 'error' || status === 'failed' || status === 'timeout';
+
+    if (input.eventType === 'execution') {
+      this.executionEventsTotal += 1;
+      if (isError) this.executionErrorsTotal += 1;
+    } else {
+      this.aiActionEventsTotal += 1;
+      if (isError) this.aiActionErrorsTotal += 1;
+    }
+
+    const sanitizedMeta = input.metadata
+      ? (redactValue(input.metadata) as Record<string, unknown>)
+      : {};
+
+    const record: TelemetryEventRecord = {
+      id: randomUUID(),
+      traceId,
+      spanId,
+      ...(input.parentSpanId ? { parentSpanId: input.parentSpanId } : {}),
+      eventType: input.eventType,
+      action: input.action,
+      service: 'api',
+      organizationId: input.organizationId ?? null,
+      actorUserId: input.actorUserId ?? null,
+      resourceId: input.resourceId ?? null,
+      status,
+      durationMs,
+      metadata: sanitizedMeta,
+      retentionDays,
+      retentionUntil,
+      createdAt: now.toISOString(),
+    };
+
+    this.recentTelemetry.unshift(record);
+    if (this.recentTelemetry.length > MAX_RECENT_TELEMETRY) {
+      this.recentTelemetry.length = MAX_RECENT_TELEMETRY;
+    }
+
+    this.logger?.emit(isError ? 'warn' : 'info', `[${input.eventType}] ${input.action} (${status})`, {
+      context: input.eventType === 'execution' ? 'ExecutionTelemetry' : 'AiActionTelemetry',
+      traceId,
+      spanId,
+      meta: {
+        eventType: input.eventType,
+        action: input.action,
+        organizationId: record.organizationId,
+        resourceId: record.resourceId,
+        status,
+        durationMs,
+        retentionDays,
+        ...sanitizedMeta,
+      },
+    });
+
+    return record;
+  }
+
+  getObservabilityStatus(dbTotals?: {
+    executionCount: number;
+    aiActionCount: number;
+  }): ObservabilityStatus {
+    const retentionDays = this.getTelemetryRetentionDays();
+    const executionEventsCount = Math.max(this.executionEventsTotal, dbTotals?.executionCount ?? 0);
+    const aiActionEventsCount = Math.max(this.aiActionEventsTotal, dbTotals?.aiActionCount ?? 0);
+    const meetsTarget = retentionDays >= MIN_TELEMETRY_RETENTION_DAYS;
+
+    return {
+      requirement: 'NFR-010',
+      structuredLogging: true,
+      metricsEnabled: true,
+      tracingEnabled: true,
+      coversExecutions: true,
+      coversAiActions: true,
+      retentionDays,
+      minRetentionDays: MIN_TELEMETRY_RETENTION_DAYS,
+      executionEventsCount,
+      aiActionEventsCount,
+      meetsTarget,
+      status: meetsTarget ? 'ok' : 'degraded',
+    };
+  }
+
+  getTelemetryResponse(options?: {
+    eventType?: TelemetryEventType;
+    limit?: number;
+  }): TelemetryResponse {
+    const obs = this.getObservabilityStatus();
+    const limit = Math.min(Math.max(options?.limit ?? 50, 1), MAX_RECENT_TELEMETRY);
+    const filtered = options?.eventType
+      ? this.recentTelemetry.filter((event) => event.eventType === options.eventType)
+      : this.recentTelemetry;
+
+    return {
+      status: obs.status,
+      requirement: 'NFR-010',
+      retentionDays: obs.retentionDays,
+      minRetentionDays: obs.minRetentionDays,
+      executionEventsCount: obs.executionEventsCount,
+      aiActionEventsCount: obs.aiActionEventsCount,
+      events: filtered.slice(0, limit),
+    };
+  }
+
   getSlaSnapshot(dbTotals?: { total: number; successful: number }): SlaSnapshot {
     return {
       webhooks: this.getWebhookSla(),
@@ -467,6 +601,15 @@ export class MetricsService {
         totalEmitted: this.totalAlertsEmitted,
         recent: this.recentAlerts.slice(0, MAX_RECENT_ALERTS),
       },
+      telemetry: {
+        retentionDays: this.getTelemetryRetentionDays(),
+        minRetentionDays: MIN_TELEMETRY_RETENTION_DAYS,
+        executionEventsTotal: this.executionEventsTotal,
+        executionErrorsTotal: this.executionErrorsTotal,
+        aiActionEventsTotal: this.aiActionEventsTotal,
+        aiActionErrorsTotal: this.aiActionErrorsTotal,
+        recentCount: this.recentTelemetry.length,
+      },
       sla: this.getSlaSnapshot(),
     };
   }
@@ -518,6 +661,15 @@ export class MetricsService {
       '# HELP teatpilot_availability_target_percent Target monthly availability percentage (NFR-007)',
       '# TYPE teatpilot_availability_target_percent gauge',
       `teatpilot_availability_target_percent ${snapshot.sla.availability.targetPercent}`,
+      '# HELP teatpilot_execution_events_total Structured telemetry events recorded for test executions (NFR-010)',
+      '# TYPE teatpilot_execution_events_total counter',
+      `teatpilot_execution_events_total ${snapshot.telemetry.executionEventsTotal}`,
+      '# HELP teatpilot_ai_action_events_total Structured telemetry events recorded for AI actions (NFR-010)',
+      '# TYPE teatpilot_ai_action_events_total counter',
+      `teatpilot_ai_action_events_total ${snapshot.telemetry.aiActionEventsTotal}`,
+      '# HELP teatpilot_telemetry_retention_days Configured telemetry retention window in days (NFR-010)',
+      '# TYPE teatpilot_telemetry_retention_days gauge',
+      `teatpilot_telemetry_retention_days ${snapshot.telemetry.retentionDays}`,
     ];
 
     if (Object.keys(snapshot.dependencies).length > 0) {

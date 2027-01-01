@@ -166,6 +166,57 @@ const healthyPayload = {
       meetsTarget: true,
       status: 'ok',
     },
+    workerScaling: {
+      requirement: 'NFR-008',
+      minConcurrentTarget: 50,
+      configuredMaxContainers: 50,
+      activeWorkers: 1,
+      runningJobs: 0,
+      queuedJobs: 0,
+      claimStrategy: 'postgres_skip_locked',
+      statelessWorker: true,
+      meetsTarget: true,
+      status: 'ok',
+    },
+    accessibility: {
+      requirement: 'NFR-009',
+      standard: 'WCAG 2.1 AA',
+      skipNavigation: true,
+      keyboardFocusVisible: true,
+      semanticLandmarks: true,
+      ariaCurrentNavigation: true,
+      minTextContrastRatio: 4.5,
+      status: 'ok',
+    },
+    observability: {
+      requirement: 'NFR-010',
+      structuredLogging: true,
+      metricsEnabled: true,
+      tracingEnabled: true,
+      coversExecutions: true,
+      coversAiActions: true,
+      retentionDays: 90,
+      minRetentionDays: 90,
+      executionEventsCount: 12,
+      aiActionEventsCount: 4,
+      meetsTarget: true,
+      status: 'ok',
+    },
+    backupRecovery: {
+      requirement: 'NFR-011',
+      scheduleIntervalHours: 24,
+      maxScheduleIntervalHours: 24,
+      rtoHours: 4,
+      maxRtoHours: 4,
+      rpoHours: 24,
+      maxRpoHours: 24,
+      retentionDays: 14,
+      backupCount: 2,
+      recoveryRunbookAvailable: true,
+      recoveryRunbookPath: 'db/backup/RECOVERY.md',
+      meetsTarget: true,
+      status: 'ok',
+    },
   },
 };
 
@@ -618,5 +669,46 @@ describe('App', () => {
     await waitFor(() => {
       expect(screen.getByTestId('api-status')).toHaveTextContent('API Connected');
     });
+  });
+
+  it('displays NFR-008 to NFR-011 status and meets WCAG 2.1 AA contrast & landmarks (NFR-009)', async () => {
+    const relativeLuminance = (hex: string): number => {
+      const [r, g, b] = [1, 3, 5].map((i) => {
+        const channel = parseInt(hex.slice(i, i + 2), 16) / 255;
+        return channel <= 0.03928 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4);
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const contrastRatio = (fg: string, bg: string): number => {
+      const l1 = relativeLuminance(fg);
+      const l2 = relativeLuminance(bg);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+
+    for (const mode of ['light', 'dark'] as const) {
+      const colors = tokens.colors[mode];
+      expect(contrastRatio(colors.textPrimary, colors.bgPrimary)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(colors.textSecondary, colors.bgPrimary)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(colors.textMuted, colors.bgPrimary)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(colors.textMuted, colors.bgSecondary)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(colors.textMuted, colors.bgTertiary)).toBeGreaterThanOrEqual(4.5);
+    }
+
+    mockFetchByUrl({});
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByTestId('nfr-status')).toHaveTextContent('Meeting SLAs');
+    });
+
+    expect(screen.getByTestId('nfr-008-status')).toHaveTextContent('50 max containers');
+    expect(screen.getByTestId('nfr-009-status')).toHaveTextContent('WCAG 2.1 AA');
+    expect(screen.getByTestId('nfr-010-status')).toHaveTextContent('90d retention');
+    expect(screen.getByTestId('nfr-011-status')).toHaveTextContent('RTO 4h');
+    expect(screen.getByTestId('nfr-011-status')).toHaveTextContent('RPO 24h');
+
+    const skipLink = screen.getByTestId('skip-to-main-link');
+    expect(skipLink).toHaveAttribute('href', '#main-content');
+    expect(screen.getByRole('main')).toHaveAttribute('id', 'main-content');
+    expect(screen.getByTestId('nav-overview')).toHaveAttribute('aria-current', 'page');
   });
 });

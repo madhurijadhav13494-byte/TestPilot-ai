@@ -155,4 +155,57 @@ describe('MetricsService & MonitoringController', () => {
     expect(prom).toContain('teatpilot_dashboard_load_sla_target_ms 3000');
     expect(prom).toContain('teatpilot_availability_target_percent 99.5');
   });
+
+  it('records structured execution and AI action telemetry with 90-day retention (NFR-010)', () => {
+    const metrics = new MetricsService();
+    const controller = new MonitoringController(metrics);
+
+    const execEvent = metrics.recordTelemetryEvent({
+      eventType: 'execution',
+      action: 'execution.queued',
+      organizationId: '11111111-1111-4111-8111-111111111111',
+      resourceId: 'exec-1',
+      status: 'queued',
+      durationMs: 12,
+      metadata: { apiKey: 'secret-value', framework: 'pytest' },
+    });
+    const aiEvent = metrics.recordTelemetryEvent({
+      eventType: 'ai_action',
+      action: 'generation.generate_tests',
+      organizationId: '11111111-1111-4111-8111-111111111111',
+      resourceId: 'gen-1',
+      status: 'completed',
+      durationMs: 240,
+      metadata: { generatedCount: 6 },
+    });
+
+    expect(execEvent.traceId).toMatch(/^[0-9a-f]{32}$/);
+    expect(execEvent.spanId).toMatch(/^[0-9a-f]{16}$/);
+    expect(execEvent.retentionDays).toBeGreaterThanOrEqual(90);
+    expect(execEvent.metadata).toEqual({ apiKey: REDACTED_VALUE, framework: 'pytest' });
+    expect(aiEvent.retentionDays).toBeGreaterThanOrEqual(90);
+
+    const allTelemetry = controller.getTelemetry();
+    expect(allTelemetry).toMatchObject({
+      status: 'ok',
+      requirement: 'NFR-010',
+      retentionDays: 90,
+      minRetentionDays: 90,
+      executionEventsCount: 1,
+      aiActionEventsCount: 1,
+    });
+    expect(allTelemetry.events).toHaveLength(2);
+
+    const aiOnly = controller.getTelemetry('ai_action', '10');
+    expect(aiOnly.events).toHaveLength(1);
+    expect(aiOnly.events[0].eventType).toBe('ai_action');
+
+    expect(() => controller.getTelemetry('invalid')).toThrow(BadRequestException);
+    expect(() => controller.getTelemetry(undefined, '0')).toThrow(BadRequestException);
+
+    const prom = controller.getPrometheusMetrics();
+    expect(prom).toContain('teatpilot_execution_events_total 1');
+    expect(prom).toContain('teatpilot_ai_action_events_total 1');
+    expect(prom).toContain('teatpilot_telemetry_retention_days 90');
+  });
 });

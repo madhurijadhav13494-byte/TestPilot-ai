@@ -66,6 +66,10 @@ echo "${health_headers}" | grep -qi '^x-request-id:' || {
   echo "FAIL: API health response missing X-Request-Id header: ${health_headers}" >&2
   exit 1
 }
+echo "${health_headers}" | grep -qi '^x-trace-id:' || {
+  echo "FAIL: API health response missing X-Trace-Id header (NFR-010): ${health_headers}" >&2
+  exit 1
+}
 echo "${health_headers}" | grep -qi '^strict-transport-security:' || {
   echo "FAIL: API response missing Strict-Transport-Security header (NFR-003): ${health_headers}" >&2
   exit 1
@@ -177,6 +181,18 @@ echo "${prom_body}" | grep -q 'teatpilot_availability_target_percent 99.5' || {
   echo "FAIL: Prometheus metrics missing NFR-007 availability target: ${prom_body}" >&2
   exit 1
 }
+echo "${prom_body}" | grep -q 'teatpilot_execution_events_total' || {
+  echo "FAIL: Prometheus metrics missing NFR-010 execution telemetry counter: ${prom_body}" >&2
+  exit 1
+}
+echo "${prom_body}" | grep -q 'teatpilot_ai_action_events_total' || {
+  echo "FAIL: Prometheus metrics missing NFR-010 AI action telemetry counter: ${prom_body}" >&2
+  exit 1
+}
+echo "${prom_body}" | grep -q 'teatpilot_telemetry_retention_days' || {
+  echo "FAIL: Prometheus metrics missing NFR-010 telemetry retention gauge: ${prom_body}" >&2
+  exit 1
+}
 
 echo "Checking NFR compliance endpoint at ${API_URL}/api/v1/health/nfr..."
 nfr_body="$(curl -fsS --max-time 10 "${API_URL%/}/api/v1/health/nfr")"
@@ -206,6 +222,45 @@ echo "${nfr_body}" | grep -q '"requirement":"NFR-007"' || {
 }
 echo "${nfr_body}" | grep -q '"targetPercent":99.5' || {
   echo "FAIL: NFR-007 missing 99.5% monthly availability target: ${nfr_body}" >&2
+  exit 1
+}
+echo "${nfr_body}" | grep -q '"requirement":"NFR-008"' || {
+  echo "FAIL: NFR endpoint missing NFR-008 worker scaling check: ${nfr_body}" >&2
+  exit 1
+}
+echo "${nfr_body}" | grep -q '"minConcurrentTarget":50' || {
+  echo "FAIL: NFR-008 missing 50 concurrent worker target: ${nfr_body}" >&2
+  exit 1
+}
+echo "${nfr_body}" | grep -q '"requirement":"NFR-009"' || {
+  echo "FAIL: NFR endpoint missing NFR-009 accessibility check: ${nfr_body}" >&2
+  exit 1
+}
+echo "${nfr_body}" | grep -q '"standard":"WCAG 2.1 AA"' || {
+  echo "FAIL: NFR-009 missing WCAG 2.1 AA standard: ${nfr_body}" >&2
+  exit 1
+}
+echo "${nfr_body}" | grep -q '"requirement":"NFR-010"' || {
+  echo "FAIL: NFR endpoint missing NFR-010 observability check: ${nfr_body}" >&2
+  exit 1
+}
+echo "${nfr_body}" | grep -q '"minRetentionDays":90' || {
+  echo "FAIL: NFR-010 missing 90-day retention requirement: ${nfr_body}" >&2
+  exit 1
+}
+echo "${nfr_body}" | grep -q '"requirement":"NFR-011"' || {
+  echo "FAIL: NFR endpoint missing NFR-011 backup/DR check: ${nfr_body}" >&2
+  exit 1
+}
+echo "${nfr_body}" | grep -q '"recoveryRunbookAvailable":true' || {
+  echo "FAIL: NFR-011 backup recovery runbook unavailable: ${nfr_body}" >&2
+  exit 1
+}
+
+echo "Checking telemetry endpoint (NFR-010)..."
+telemetry_body="$(curl -fsS --max-time 10 "${API_URL%/}/api/v1/metrics/telemetry")"
+echo "${telemetry_body}" | grep -q '"requirement":"NFR-010"' || {
+  echo "FAIL: telemetry endpoint missing NFR-010 requirement: ${telemetry_body}" >&2
   exit 1
 }
 
