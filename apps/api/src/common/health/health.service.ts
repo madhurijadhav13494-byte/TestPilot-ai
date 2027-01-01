@@ -12,6 +12,7 @@ import { MetricsService } from '../monitoring';
 import { RbacService } from '../rbac';
 import type {
   AccessibilityStatus,
+  AiFindingsDistinctionStatus,
   BackupArchiveInfo,
   BackupHealthStatus,
   BackupRecoveryStatus,
@@ -486,14 +487,82 @@ export class HealthService {
     };
   }
 
+  private async checkAiFindingsDistinction(): Promise<AiFindingsDistinctionStatus> {
+    let detectedIssuesCount = 0;
+    let aiIssuesMissingConfidence = 0;
+    let securityFindingsCount = 0;
+    let aiSecurityMissingConfidence = 0;
+
+    if (typeof this.database?.query === 'function') {
+      try {
+        const issuesRes = await this.database.query<{
+          total: string | number;
+          missing_confidence: string | number;
+        }>(
+          `SELECT COUNT(*) AS total,
+                  COUNT(*) FILTER (
+                    WHERE kind = 'ai_potential'
+                      AND (confidence IS NULL OR confidence < 0 OR confidence > 1)
+                  ) AS missing_confidence
+           FROM detected_issues`,
+        );
+        const row = issuesRes.rows[0];
+        if (row) {
+          detectedIssuesCount = Number(row.total) || 0;
+          aiIssuesMissingConfidence = Number(row.missing_confidence) || 0;
+        }
+      } catch {
+        // Non-fatal if detected_issues table is not yet initialized.
+      }
+
+      try {
+        const securityRes = await this.database.query<{
+          total: string | number;
+          missing_confidence: string | number;
+        }>(
+          `SELECT COUNT(*) AS total,
+                  COUNT(*) FILTER (
+                    WHERE kind = 'ai_potential'
+                      AND (confidence IS NULL OR confidence < 0 OR confidence > 1)
+                  ) AS missing_confidence
+           FROM security_findings`,
+        );
+        const row = securityRes.rows[0];
+        if (row) {
+          securityFindingsCount = Number(row.total) || 0;
+          aiSecurityMissingConfidence = Number(row.missing_confidence) || 0;
+        }
+      } catch {
+        // Non-fatal if security_findings table is not yet initialized.
+      }
+    }
+
+    const meetsTarget = aiIssuesMissingConfidence === 0 && aiSecurityMissingConfidence === 0;
+    return {
+      requirement: 'NFR-012',
+      confidenceRequired: true,
+      visualDistinctionEnforced: true,
+      findingKinds: ['confirmed_failure', 'ai_potential'],
+      confidenceRange: { min: 0, max: 1 },
+      detectedIssuesCount,
+      aiIssuesMissingConfidence,
+      securityFindingsCount,
+      aiSecurityMissingConfidence,
+      meetsTarget,
+      status: meetsTarget ? 'ok' : 'degraded',
+    };
+  }
+
   async checkNfrCompliance(backup?: BackupHealthStatus): Promise<NfrComplianceStatus> {
     const security = this.checkSourceCodeSecurity();
-    const [dbTotals, workerScaling, telemetryTotals, backupRecovery] = await Promise.all([
-      this.queryAvailabilityTotals(),
-      this.checkWorkerScaling(),
-      this.queryTelemetryTotals(),
-      this.checkBackupRecovery(backup),
-    ]);
+    const [dbTotals, workerScaling, telemetryTotals, backupRecovery, aiFindings] =
+      await Promise.all([
+        this.queryAvailabilityTotals(),
+        this.checkWorkerScaling(),
+        this.queryTelemetryTotals(),
+        this.checkBackupRecovery(backup),
+        this.checkAiFindingsDistinction(),
+      ]);
     const sla = this.metrics.getSlaSnapshot(dbTotals);
     const accessibility = this.checkAccessibility();
     const observability = this.metrics.getObservabilityStatus(telemetryTotals);
@@ -505,7 +574,8 @@ export class HealthService {
       workerScaling.status === 'ok' &&
       accessibility.status === 'ok' &&
       observability.status === 'ok' &&
-      backupRecovery.status === 'ok';
+      backupRecovery.status === 'ok' &&
+      aiFindings.status === 'ok';
 
     return {
       status: allOk ? 'ok' : 'degraded',
@@ -517,6 +587,7 @@ export class HealthService {
       accessibility,
       observability,
       backupRecovery,
+      aiFindings,
     };
   }
 

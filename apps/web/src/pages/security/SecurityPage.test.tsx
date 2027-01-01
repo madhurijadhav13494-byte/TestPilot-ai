@@ -26,10 +26,10 @@ const scanPayload = {
     reasons: ['Execution approved in passive static-only mode.'],
   },
   summary: {
-    totalFindings: 2,
+    totalFindings: 3,
     confirmedCount: 2,
-    aiPotentialCount: 0,
-    bySeverity: { critical: 1, high: 1 },
+    aiPotentialCount: 1,
+    bySeverity: { critical: 1, high: 1, medium: 1 },
     riskScore: 45,
   },
   scannerResults: [
@@ -113,6 +113,24 @@ const scanPayload = {
       ruleId: 'CVE-2021-23337',
       cveId: 'CVE-2021-23337',
     },
+    {
+      id: 'f-3',
+      scanner: 'semgrep',
+      category: 'insecure_config',
+      kind: 'ai_potential',
+      severity: 'medium',
+      title: 'Overly permissive CORS configuration',
+      description: 'Heuristic review suggests wildcard CORS origin.',
+      filePath: 'src/main.ts',
+      lineStart: 10,
+      lineEnd: 10,
+      reproduction: 'Inspect src/main.ts:10.',
+      evidence: ['origin: "*"'],
+      remediation: 'Restrict CORS origins to an allowlist.',
+      confidence: 0.72,
+      ruleId: 'semgrep-cors-wildcard',
+      cveId: null,
+    },
   ],
   createdAt: '2026-12-31T10:00:00.000Z',
 };
@@ -194,7 +212,14 @@ describe('SecurityPage (T118)', () => {
       expect(screen.getByTestId('security-check-coverage-card')).toBeInTheDocument();
       expect(screen.getByTestId('security-report-card')).toBeInTheDocument();
       expect(screen.getByTestId('security-finding-f-1')).toHaveTextContent('Confirmed');
+      expect(screen.getByTestId('security-finding-f-1')).toHaveClass('finding-item--confirmed');
+      expect(screen.getByTestId('security-finding-kind-f-1')).toHaveClass('finding-badge--confirmed');
+      expect(screen.getByTestId('security-finding-confidence-f-1')).toHaveTextContent('Confidence: 90% (high)');
       expect(screen.getByTestId('security-finding-f-2')).toHaveTextContent('CVE-2021-23337');
+      expect(screen.getByTestId('security-finding-f-3')).toHaveClass('finding-item--ai');
+      expect(screen.getByTestId('security-finding-kind-f-3')).toHaveAttribute('data-finding-kind', 'ai_potential');
+      expect(screen.getByTestId('security-finding-kind-f-3')).toHaveClass('finding-badge--ai');
+      expect(screen.getByTestId('security-finding-confidence-f-3')).toHaveTextContent('Confidence: 72% (medium)');
     });
 
     fireEvent.change(screen.getByTestId('security-filter-scanner'), {

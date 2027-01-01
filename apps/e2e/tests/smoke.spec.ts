@@ -757,6 +757,17 @@ test.describe('TesyPilot AI platform smoke', () => {
         meetsTarget: true,
         status: 'ok',
       },
+      aiFindings: {
+        requirement: 'NFR-012',
+        confidenceRequired: true,
+        visualDistinctionEnforced: true,
+        findingKinds: ['confirmed_failure', 'ai_potential'],
+        confidenceRange: { min: 0, max: 1 },
+        aiIssuesMissingConfidence: 0,
+        aiSecurityMissingConfidence: 0,
+        meetsTarget: true,
+        status: 'ok',
+      },
     });
 
     const telemetryUrl = apiBaseUrl

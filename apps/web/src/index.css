@@ -311,6 +311,61 @@ body {
   color: var(--status-err-text);
 }
 
+/* NFR-012: Visual distinction between confirmed results and AI-generated findings */
+.finding-badge--confirmed {
+  background-color: var(--status-err-bg);
+  color: var(--status-err-text);
+  border: 1px solid var(--status-err-border);
+}
+
+.finding-badge--ai {
+  background-color: var(--accent-soft);
+  color: var(--text-primary);
+  border: 1px dashed var(--accent-primary);
+  font-style: italic;
+}
+
+.finding-item {
+  border-radius: var(--radius-base);
+  padding: var(--space-3);
+}
+
+.finding-item--confirmed {
+  border: 1px solid var(--border-color);
+  border-left: 4px solid var(--status-err-text);
+  background-color: var(--bg-secondary);
+}
+
+.finding-item--ai {
+  border: 1px dashed var(--accent-primary);
+  border-left: 4px dashed var(--accent-primary);
+  background-color: var(--bg-tertiary);
+}
+
+.finding-confidence-badge {
+  background-color: var(--bg-tertiary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+}
+
+.finding-confidence-badge--high {
+  background-color: var(--status-ok-bg);
+  color: var(--status-ok-text);
+  border-color: var(--status-ok-border);
+}
+
+.finding-confidence-badge--medium {
+  background-color: var(--status-warn-bg);
+  color: var(--status-warn-text);
+  border-color: var(--status-warn-border);
+}
+
+.finding-confidence-badge--low {
+  background-color: var(--status-err-bg);
+  color: var(--status-err-text);
+  border-color: var(--status-err-border);
+}
+
 .hero-description {
   margin: var(--space-0);
   font-size: var(--font-size-md-lg);

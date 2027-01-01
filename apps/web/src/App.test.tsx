@@ -217,6 +217,19 @@ const healthyPayload = {
       meetsTarget: true,
       status: 'ok',
     },
+    aiFindings: {
+      requirement: 'NFR-012',
+      confidenceRequired: true,
+      visualDistinctionEnforced: true,
+      findingKinds: ['confirmed_failure', 'ai_potential'],
+      confidenceRange: { min: 0, max: 1 },
+      detectedIssuesCount: 4,
+      aiIssuesMissingConfidence: 0,
+      securityFindingsCount: 6,
+      aiSecurityMissingConfidence: 0,
+      meetsTarget: true,
+      status: 'ok',
+    },
   },
 };
 
@@ -671,7 +684,7 @@ describe('App', () => {
     });
   });
 
-  it('displays NFR-008 to NFR-011 status and meets WCAG 2.1 AA contrast & landmarks (NFR-009)', async () => {
+  it('displays NFR-008 to NFR-012 status and meets WCAG 2.1 AA contrast & landmarks (NFR-009)', async () => {
     const relativeLuminance = (hex: string): number => {
       const [r, g, b] = [1, 3, 5].map((i) => {
         const channel = parseInt(hex.slice(i, i + 2), 16) / 255;
@@ -705,6 +718,7 @@ describe('App', () => {
     expect(screen.getByTestId('nfr-010-status')).toHaveTextContent('90d retention');
     expect(screen.getByTestId('nfr-011-status')).toHaveTextContent('RTO 4h');
     expect(screen.getByTestId('nfr-011-status')).toHaveTextContent('RPO 24h');
+    expect(screen.getByTestId('nfr-012-status')).toHaveTextContent('Confidence + visual distinction (ok)');
 
     const skipLink = screen.getByTestId('skip-to-main-link');
     expect(skipLink).toHaveAttribute('href', '#main-content');

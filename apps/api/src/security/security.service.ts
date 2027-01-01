@@ -214,6 +214,13 @@ function buildSecurityReport(
   };
 }
 
+function normalizeConfidence(value: number): number {
+  if (!Number.isFinite(value)) {
+    throw new BadRequestException('Finding confidence must be a finite number between 0 and 1');
+  }
+  return Math.max(0, Math.min(1, Math.round(value * 1000) / 1000));
+}
+
 function toFinding(row: SecurityFindingRow): SecurityFinding {
   return {
     id: row.id,
@@ -559,7 +566,7 @@ export class SecurityService {
           f.reproduction,
           JSON.stringify(f.evidence),
           f.remediation,
-          f.confidence,
+          normalizeConfidence(f.confidence),
           f.ruleId,
           f.cveId,
           JSON.stringify(f.metadata ?? {}),

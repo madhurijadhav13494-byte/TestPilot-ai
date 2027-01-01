@@ -174,6 +174,13 @@ describe('IssuesPage (T070)', () => {
 
     expect(screen.getByTestId('issue-detail-title')).toHaveTextContent('Failed test: test_checkout');
     expect(screen.getByTestId('issue-detail-remediation')).toHaveTextContent('Fix discount calculation.');
+    expect(screen.getByTestId('issue-detail-kind')).toHaveAttribute('data-finding-kind', 'confirmed_failure');
+    expect(screen.getByTestId('issue-detail-kind')).toHaveClass('finding-badge--confirmed');
+    expect(screen.getByTestId('issue-detail-confidence')).toHaveTextContent('Confidence: 94% (high)');
+    expect(screen.getByTestId('issue-item-issue-1')).toHaveClass('finding-item--confirmed');
+    expect(screen.getByTestId('issue-item-issue-2')).toHaveClass('finding-item--ai');
+    expect(screen.getByTestId('issue-item-kind-issue-2')).toHaveClass('finding-badge--ai');
+    expect(screen.getByTestId('issue-item-confidence-issue-2')).toHaveTextContent('72% (medium)');
 
     fireEvent.change(screen.getByTestId('issues-kind-filter'), {
       target: { value: 'ai_potential' },
@@ -183,6 +190,9 @@ describe('IssuesPage (T070)', () => {
       expect(screen.getByTestId('issue-detail-title')).toHaveTextContent(
         'Potential null/undefined dereference',
       );
+      expect(screen.getByTestId('issue-detail-kind')).toHaveAttribute('data-finding-kind', 'ai_potential');
+      expect(screen.getByTestId('issue-detail-kind')).toHaveClass('finding-badge--ai');
+      expect(screen.getByTestId('issue-detail-confidence')).toHaveTextContent('Confidence: 72% (medium)');
     });
 
     fireEvent.change(screen.getByTestId('issues-file-filter'), {

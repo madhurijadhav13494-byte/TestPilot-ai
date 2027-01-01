@@ -432,7 +432,7 @@ describe('HealthModule', () => {
     });
   });
 
-  it('reports NFR-008 through NFR-011 compliance using stored worker jobs and telemetry events', async () => {
+  it('reports NFR-008 through NFR-012 compliance using stored worker jobs, telemetry, and findings', async () => {
     const config = new ConfigService<EnvConfig, true>({
       NODE_ENV: 'test',
       REDIS_URL: 'redis://127.0.0.1:6379',
@@ -459,6 +459,12 @@ describe('HealthModule', () => {
         }
         if (sql.includes('FROM telemetry_events')) {
           return { rows: [{ execution_count: '42', ai_action_count: '18' }] };
+        }
+        if (sql.includes('FROM detected_issues')) {
+          return { rows: [{ total: '5', missing_confidence: '0' }] };
+        }
+        if (sql.includes('FROM security_findings')) {
+          return { rows: [{ total: '8', missing_confidence: '0' }] };
         }
         return { rows: [] };
       }),
@@ -521,5 +527,63 @@ describe('HealthModule', () => {
       meetsTarget: true,
       status: 'ok',
     });
+    expect(nfr.aiFindings).toMatchObject({
+      requirement: 'NFR-012',
+      confidenceRequired: true,
+      visualDistinctionEnforced: true,
+      findingKinds: ['confirmed_failure', 'ai_potential'],
+      confidenceRange: { min: 0, max: 1 },
+      detectedIssuesCount: 5,
+      aiIssuesMissingConfidence: 0,
+      securityFindingsCount: 8,
+      aiSecurityMissingConfidence: 0,
+      meetsTarget: true,
+      status: 'ok',
+    });
+  });
+
+  it('degrades NFR-012 compliance when stored AI findings are missing a valid confidence level', async () => {
+    const config = new ConfigService<EnvConfig, true>({
+      NODE_ENV: 'test',
+      REDIS_URL: 'redis://127.0.0.1:6379',
+      REDIS_HEALTH_TIMEOUT_MS: 500,
+      DATABASE_URL: 'postgresql://teatpilot:teatpilot@localhost:5432/teatpilot',
+      SESSION_SECRET: 'a-very-secure-session-secret-with-at-least-32-chars',
+      ARTIFACTS_DIR: tempDir,
+      BACKUP_DIR: join(tempDir, 'backups'),
+      BACKUP_RETENTION_DAYS: 14,
+    } as EnvConfig);
+    const database = {
+      checkHealth: vi.fn(async () => healthyDatabase),
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes('FROM detected_issues')) {
+          return { rows: [{ total: '3', missing_confidence: '1' }] };
+        }
+        if (sql.includes('FROM security_findings')) {
+          return { rows: [{ total: '2', missing_confidence: '0' }] };
+        }
+        return { rows: [] };
+      }),
+    } as unknown as DatabaseService;
+    const rbac = {
+      getStatus: vi.fn(() => rbacStatus),
+    } as unknown as RbacService;
+
+    const controller = new HealthController(
+      new HealthService(config, database, rbac, new MetricsService(), new SecretsService(config)),
+    );
+    const res = createMockResponse();
+    const nfr = await controller.getNfrCompliance(res);
+
+    expect(nfr.aiFindings).toMatchObject({
+      requirement: 'NFR-012',
+      detectedIssuesCount: 3,
+      aiIssuesMissingConfidence: 1,
+      securityFindingsCount: 2,
+      aiSecurityMissingConfidence: 0,
+      meetsTarget: false,
+      status: 'degraded',
+    });
+    expect(nfr.status).toBe('degraded');
   });
 });

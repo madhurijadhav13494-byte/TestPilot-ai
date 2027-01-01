@@ -1,4 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
+import {
+  FindingConfidenceBadge,
+  FindingKindBadge,
+  findingItemClassName,
+  findingKindLabel,
+} from '../../components';
 import type { AuthUser } from '../auth';
 import { listExecutions, type TestExecutionResponse } from '../executions/executionsApi';
 import { listOrganizations, type OrganizationSummary } from '../orgs/orgsApi';
@@ -33,16 +39,6 @@ function severityPillClass(severity: IssueSeverity): string {
     return 'status-pill status-pill--loading';
   }
   return 'status-pill status-pill--ok';
-}
-
-function kindLabel(kind: IssueKind): string {
-  return kind === 'confirmed_failure' ? 'Confirmed Failure' : 'AI Potential';
-}
-
-function kindPillClass(kind: IssueKind): string {
-  return kind === 'confirmed_failure'
-    ? 'status-pill status-pill--error'
-    : 'status-pill status-pill--loading';
 }
 
 function formatLocation(issue: IssueReport): string {
@@ -433,7 +429,7 @@ export function IssuesPage({
               <option value="">All kinds</option>
               {ISSUE_KIND_OPTIONS.map((kind) => (
                 <option key={kind} value={kind}>
-                  {kindLabel(kind)}
+                  {findingKindLabel(kind)}
                 </option>
               ))}
             </select>
@@ -482,18 +478,17 @@ export function IssuesPage({
                   <li key={issue.id}>
                     <button
                       type="button"
+                      className={findingItemClassName(issue.kind)}
                       data-testid={`issue-item-${issue.id}`}
+                      data-finding-kind={issue.kind}
+                      data-confidence={issue.confidence}
                       onClick={() => void handleSelectIssue(issue)}
                       style={{
                         width: '100%',
                         textAlign: 'left',
-                        padding: 'var(--space-3)',
-                        borderRadius: 'var(--radius-base)',
-                        border: isSelected
-                          ? '2px solid var(--accent-primary)'
-                          : '1px solid var(--border-color)',
-                        background: 'var(--bg-secondary)',
                         cursor: 'pointer',
+                        outline: isSelected ? '2px solid var(--accent-primary)' : undefined,
+                        outlineOffset: isSelected ? '1px' : undefined,
                       }}
                     >
                       <div
@@ -504,9 +499,13 @@ export function IssuesPage({
                           marginBottom: 'var(--space-1-5)',
                         }}
                       >
-                        <span className={kindPillClass(issue.kind)}>{kindLabel(issue.kind)}</span>
+                        <FindingKindBadge kind={issue.kind} testId={`issue-item-kind-${issue.id}`} />
                         <span className={severityPillClass(issue.severity)}>{issue.severity}</span>
-                        <span className="badge">{Math.round(issue.confidence * 100)}%</span>
+                        <FindingConfidenceBadge
+                          confidence={issue.confidence}
+                          prefix=""
+                          testId={`issue-item-confidence-${issue.id}`}
+                        />
                       </div>
                       <div style={{ fontWeight: 'var(--font-weight-semibold)' }}>{issue.title}</div>
                       <div
@@ -527,20 +526,23 @@ export function IssuesPage({
           </div>
 
           {selectedIssue && (
-            <div className="panel-card" data-testid="issue-detail-panel">
+            <div
+              className={findingItemClassName(selectedIssue.kind, 'panel-card')}
+              data-testid="issue-detail-panel"
+              data-finding-kind={selectedIssue.kind}
+            >
               <div className="panel-card-header">
                 <div>
                   <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '0.4rem' }}>
-                    <span className={kindPillClass(selectedIssue.kind)} data-testid="issue-detail-kind">
-                      {kindLabel(selectedIssue.kind)}
-                    </span>
+                    <FindingKindBadge kind={selectedIssue.kind} testId="issue-detail-kind" />
                     <span className={severityPillClass(selectedIssue.severity)} data-testid="issue-detail-severity">
                       {selectedIssue.severity}
                     </span>
                     <span className="badge">{selectedIssue.source}</span>
-                    <span className="badge" data-testid="issue-detail-confidence">
-                      Confidence: {Math.round(selectedIssue.confidence * 100)}%
-                    </span>
+                    <FindingConfidenceBadge
+                      confidence={selectedIssue.confidence}
+                      testId="issue-detail-confidence"
+                    />
                   </div>
                   <h3 className="feature-card-title" data-testid="issue-detail-title">
                     {selectedIssue.title}

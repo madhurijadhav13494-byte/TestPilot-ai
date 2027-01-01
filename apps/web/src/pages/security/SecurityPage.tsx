@@ -1,4 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
+import {
+  FindingConfidenceBadge,
+  FindingKindBadge,
+  findingItemClassName,
+} from '../../components';
 import type { AuthUser } from '../auth';
 import { listOrganizations, type OrganizationSummary } from '../orgs/orgsApi';
 import { listRepositories, type RepositorySummary } from '../repos/reposApi';
@@ -776,17 +781,44 @@ export function SecurityPage({
             {filtering ? (
               <p style={{ marginTop: '0.75rem' }}>Filtering findings...</p>
             ) : (
-              <ul data-testid="security-findings-list" style={{ marginTop: '1rem' }}>
+              <ul
+                data-testid="security-findings-list"
+                style={{ marginTop: '1rem', listStyle: 'none', padding: 0, display: 'grid', gap: '0.6rem' }}
+              >
                 {displayedFindings.length === 0 ? (
                   <li data-testid="security-findings-empty">No findings match the active filters.</li>
                 ) : (
                   displayedFindings.map((f) => (
-                    <li key={f.id} data-testid={`security-finding-${f.id}`}>
-                      <span className={severityPill(f.severity)}>{f.severity}</span>{' '}
-                      <strong>{f.title}</strong> [{f.scanner} / {f.category}] —{' '}
-                      <span>{f.kind === 'confirmed_failure' ? 'Confirmed' : 'AI Potential'}</span>
+                    <li
+                      key={f.id}
+                      className={findingItemClassName(f.kind)}
+                      data-finding-kind={f.kind}
+                      data-confidence={f.confidence}
+                      data-testid={`security-finding-${f.id}`}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          gap: 'var(--space-1-5)',
+                          flexWrap: 'wrap',
+                          alignItems: 'center',
+                          marginBottom: 'var(--space-1)',
+                        }}
+                      >
+                        <FindingKindBadge
+                          kind={f.kind}
+                          variant="short"
+                          testId={`security-finding-kind-${f.id}`}
+                        />
+                        <span className={severityPill(f.severity)}>{f.severity}</span>
+                        <FindingConfidenceBadge
+                          confidence={f.confidence}
+                          testId={`security-finding-confidence-${f.id}`}
+                        />
+                      </div>
+                      <strong>{f.title}</strong> [{f.scanner} / {f.category}]
                       {f.cveId ? <span> ({f.cveId})</span> : null}
-                      <div>
+                      <div className="feature-card-body" style={{ marginTop: 'var(--space-1)' }}>
                         {f.filePath}
                         {f.lineStart ? `:${f.lineStart}` : ''} — {f.remediation}
                       </div>

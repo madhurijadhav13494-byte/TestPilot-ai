@@ -256,6 +256,18 @@ echo "${nfr_body}" | grep -q '"recoveryRunbookAvailable":true' || {
   echo "FAIL: NFR-011 backup recovery runbook unavailable: ${nfr_body}" >&2
   exit 1
 }
+echo "${nfr_body}" | grep -q '"requirement":"NFR-012"' || {
+  echo "FAIL: NFR endpoint missing NFR-012 AI findings check: ${nfr_body}" >&2
+  exit 1
+}
+echo "${nfr_body}" | grep -q '"confidenceRequired":true' || {
+  echo "FAIL: NFR-012 missing confidenceRequired:true: ${nfr_body}" >&2
+  exit 1
+}
+echo "${nfr_body}" | grep -q '"visualDistinctionEnforced":true' || {
+  echo "FAIL: NFR-012 missing visualDistinctionEnforced:true: ${nfr_body}" >&2
+  exit 1
+}
 
 echo "Checking telemetry endpoint (NFR-010)..."
 telemetry_body="$(curl -fsS --max-time 10 "${API_URL%/}/api/v1/metrics/telemetry")"
@@ -1197,6 +1209,11 @@ echo "${fa_body}" | grep -q '"kind":"ai_potential"' || {
   echo "FAIL: failure-analysis missing ai_potential issue: ${fa_body}" >&2
   exit 1
 }
+echo "${fa_body}" | grep -q '"confidence":' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: failure-analysis missing confidence level (NFR-012): ${fa_body}" >&2
+  exit 1
+}
 issue_id="$(echo "${fa_body}" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p' | head -n 1)"
 issues_filter_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
   "${WEB_URL%/}/api/v1/issues?executionId=${exec_id}&kind=confirmed_failure")"
@@ -1746,13 +1763,24 @@ if [[ "${sec_code}" != "201" ]]; then
   exit 1
 fi
 sec_scan_id="$(echo "${sec_body}" | sed -n 's/.*"scanId":"\([^"]*\)".*/\1/p' | head -n 1)"
-for expected in 'CVE-2021-23337' '"scannerResults":' '"checkCoverage":' '"nonDestructiveGuaranteed":true' 'gitleaks' 'trivy' 'semgrep'; do
+for expected in 'CVE-2021-23337' '"scannerResults":' '"checkCoverage":' '"nonDestructiveGuaranteed":true' 'gitleaks' 'trivy' 'semgrep' '"kind":"ai_potential"' '"confidence":'; do
   echo "${sec_body}" | grep -q "${expected}" || {
     rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
     echo "FAIL: security scan missing expected token ${expected}: ${sec_body}" >&2
     exit 1
   }
 done
+nfr_after_findings="$(curl -fsS --max-time 10 "${API_URL%/}/api/v1/health/nfr")"
+echo "${nfr_after_findings}" | grep -q '"aiIssuesMissingConfidence":0' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: NFR-012 detected AI issues missing confidence on real data: ${nfr_after_findings}" >&2
+  exit 1
+}
+echo "${nfr_after_findings}" | grep -q '"aiSecurityMissingConfidence":0' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: NFR-012 detected AI security findings missing confidence on real data: ${nfr_after_findings}" >&2
+  exit 1
+}
 sec_report_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
   "${WEB_URL%/}/api/v1/security-scans/${sec_scan_id}/report")"
 echo "${sec_report_body}" | grep -q '"status":"completed"' || {

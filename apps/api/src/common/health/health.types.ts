@@ -67,6 +67,20 @@ export interface SourceCodeSecurityStatus {
   unauthorizedAccessBlocked: boolean;
 }
 
+export interface AiFindingsDistinctionStatus {
+  requirement: 'NFR-012';
+  confidenceRequired: true;
+  visualDistinctionEnforced: true;
+  findingKinds: ['confirmed_failure', 'ai_potential'];
+  confidenceRange: { min: 0; max: 1 };
+  detectedIssuesCount: number;
+  aiIssuesMissingConfidence: number;
+  securityFindingsCount: number;
+  aiSecurityMissingConfidence: number;
+  meetsTarget: boolean;
+  status: 'ok' | 'degraded';
+}
+
 export interface NfrComplianceStatus {
   status: 'ok' | 'degraded';
   security: SourceCodeSecurityStatus;
@@ -77,6 +91,7 @@ export interface NfrComplianceStatus {
   accessibility: AccessibilityStatus;
   observability: ObservabilityStatus;
   backupRecovery: BackupRecoveryStatus;
+  aiFindings: AiFindingsDistinctionStatus;
 }
 
 export interface CacheHealthStatus {

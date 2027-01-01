@@ -423,6 +423,19 @@ interface NfrCompliancePayload {
     meetsTarget: boolean;
     status: 'ok' | 'degraded';
   };
+  aiFindings?: {
+    requirement: 'NFR-012';
+    confidenceRequired: boolean;
+    visualDistinctionEnforced: boolean;
+    findingKinds: ['confirmed_failure', 'ai_potential'];
+    confidenceRange: { min: number; max: number };
+    detectedIssuesCount: number;
+    aiIssuesMissingConfidence: number;
+    securityFindingsCount: number;
+    aiSecurityMissingConfidence: number;
+    meetsTarget: boolean;
+    status: 'ok' | 'degraded';
+  };
 }
 
 interface ApiHealthPayload {
@@ -2224,6 +2237,14 @@ export function App() {
                         <dd data-testid="nfr-011-status">
                           {health?.nfr?.backupRecovery
                             ? `Every ${health.nfr.backupRecovery.scheduleIntervalHours}h · RTO ${health.nfr.backupRecovery.rtoHours}h · RPO ${health.nfr.backupRecovery.rpoHours}h (${health.nfr.backupRecovery.status})`
+                            : '—'}
+                        </dd>
+                      </div>
+                      <div className="status-meta-row">
+                        <dt>AI Findings Labeling (NFR-012)</dt>
+                        <dd data-testid="nfr-012-status">
+                          {health?.nfr?.aiFindings
+                            ? `Confidence + visual distinction (${health.nfr.aiFindings.status})`
                             : '—'}
                         </dd>
                       </div>
