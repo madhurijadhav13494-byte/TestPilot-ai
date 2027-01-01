@@ -40,3 +40,11 @@ export interface PerformanceRunListResponse {
   repositoryId: string;
   runs: PerformanceRunResponse[];
 }
+
+export interface PerformanceComparisonReportResponse {
+  repositoryId: string;
+  baselineRun: PerformanceRunResponse;
+  candidateRun: PerformanceRunResponse;
+  comparison: PerformanceRegressionComparison;
+  report: PerformanceReport;
+}

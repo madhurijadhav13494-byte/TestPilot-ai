@@ -398,13 +398,23 @@ test.describe('TesyPilot AI platform smoke', () => {
     await expect(page.getByTestId('repair-status-badge')).toHaveText('rejected');
     await expect(page.getByTestId('repair-merge-status')).toContainText('never_auto_merged');
 
-    // Navigate to Performance from sidebar, run a load test, and verify report card
+    // Navigate to Performance from sidebar, run k6 baseline + Locust run, and compare results
     await page.getByTestId('sidebar-link-performance').click();
     await expect(page).toHaveURL(/\/performance$/);
     await expect(page.getByTestId('module-page-performance')).toBeVisible();
     await page.getByTestId('run-performance-button').click();
     await expect(page.getByTestId('performance-report-card')).toBeVisible();
     await expect(page.getByTestId('performance-metrics-grid')).toBeVisible();
+    await expect(page.getByTestId('performance-execution-plan')).toBeVisible();
+
+    await page.getByTestId('performance-tool-select').selectOption('locust');
+    await page.getByTestId('performance-scenario-input').fill('Locust Smoke Run');
+    await page.getByTestId('performance-spawn-rate-input').fill('5');
+    await page.getByTestId('run-performance-button').click();
+    await expect(page.getByTestId('performance-compare-card')).toBeVisible();
+    await page.getByTestId('compare-performance-button').click();
+    await expect(page.getByTestId('performance-explicit-comparison')).toBeVisible();
+    await expect(page.getByTestId('performance-explicit-comparison-table')).toBeVisible();
 
     // Navigate to Security from sidebar, run a scan, and verify findings list
     await page.getByTestId('sidebar-link-security').click();

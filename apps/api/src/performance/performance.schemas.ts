@@ -56,3 +56,15 @@ export const createPerformanceRunSchema = z.object({
   metrics: metricsInputSchema,
   thresholds: thresholdsSchema,
 });
+
+export const comparePerformanceRunsSchema = z.object({
+  baselineRunId: z.string().uuid('baselineRunId must be a valid UUID'),
+  candidateRunId: z.string().uuid('candidateRunId must be a valid UUID'),
+  thresholds: thresholdsSchema,
+});
+
+export const performanceThresholdsQuerySchema = z.object({
+  p95LatencyMs: z.coerce.number().finite().min(1).max(60000).optional(),
+  errorRatePercent: z.coerce.number().finite().min(0).max(100).optional(),
+  regressionPercent: z.coerce.number().finite().min(1).max(500).optional(),
+});

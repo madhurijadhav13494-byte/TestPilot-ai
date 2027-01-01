@@ -14,8 +14,13 @@ import {
   type PerformanceTool,
 } from './adapters';
 import { computePerformanceMetrics, type PerformanceMetricsSnapshot } from './metrics';
-import { createPerformanceRunSchema } from './performance.schemas';
+import {
+  comparePerformanceRunsSchema,
+  createPerformanceRunSchema,
+  performanceThresholdsQuerySchema,
+} from './performance.schemas';
 import type {
+  PerformanceComparisonReportResponse,
   PerformanceRunListResponse,
   PerformanceRunResponse,
   PerformanceRunStatus,
@@ -23,8 +28,10 @@ import type {
 import {
   buildPerformanceReport,
   comparePerformanceMetrics,
+  DEFAULT_PERFORMANCE_THRESHOLDS,
   type PerformanceRegressionComparison,
   type PerformanceReport,
+  type PerformanceThresholds,
 } from './report';
 
 interface PerformanceRunRow {
@@ -175,23 +182,18 @@ export class PerformanceService {
       baselineRow = latestRes.rows[0];
     }
 
+    const thresholds = this.resolveThresholds(input.thresholds);
     const comparison =
       baselineRow && baselineRow.metrics
         ? comparePerformanceMetrics(
             baselineRow.id,
             baselineRow.metrics,
             metrics,
-            input.thresholds
-              ? {
-                  p95LatencyMs: input.thresholds.p95LatencyMs ?? 500,
-                  errorRatePercent: input.thresholds.errorRatePercent ?? 2,
-                  regressionPercent: input.thresholds.regressionPercent ?? 15,
-                }
-              : undefined,
+            thresholds,
           )
         : null;
 
-    const report = buildPerformanceReport(metrics, comparison, input.thresholds);
+    const report = buildPerformanceReport(metrics, comparison, thresholds);
     const status: PerformanceRunStatus =
       report.status === 'failed' ? 'failed' : 'completed';
 
@@ -284,5 +286,177 @@ export class PerformanceService {
       row.organization_id,
     );
     return toResponse(row);
+  }
+
+  private resolveThresholds(
+    custom?: Partial<PerformanceThresholds>,
+  ): PerformanceThresholds {
+    return {
+      p95LatencyMs:
+        custom?.p95LatencyMs ?? DEFAULT_PERFORMANCE_THRESHOLDS.p95LatencyMs,
+      errorRatePercent:
+        custom?.errorRatePercent ??
+        DEFAULT_PERFORMANCE_THRESHOLDS.errorRatePercent,
+      regressionPercent:
+        custom?.regressionPercent ??
+        DEFAULT_PERFORMANCE_THRESHOLDS.regressionPercent,
+    };
+  }
+
+  private buildComparisonResponse(
+    baselineRow: PerformanceRunRow,
+    candidateRow: PerformanceRunRow,
+    customThresholds?: Partial<PerformanceThresholds>,
+  ): PerformanceComparisonReportResponse {
+    const baselineRun = toResponse(baselineRow);
+    const candidateRun = toResponse(candidateRow);
+    const thresholds = this.resolveThresholds(customThresholds);
+    const comparison = comparePerformanceMetrics(
+      baselineRun.id,
+      baselineRun.metrics,
+      candidateRun.metrics,
+      thresholds,
+      candidateRun.id,
+    );
+    const report = buildPerformanceReport(
+      candidateRun.metrics,
+      comparison,
+      thresholds,
+    );
+    return {
+      repositoryId: candidateRun.repositoryId,
+      baselineRun,
+      candidateRun,
+      comparison,
+      report,
+    };
+  }
+
+  async comparePerformanceRuns(
+    actorUserId: string,
+    rawRepositoryId: string,
+    rawInput: unknown = {},
+  ): Promise<PerformanceComparisonReportResponse> {
+    const { repo } = await this.getAccessibleRepo(actorUserId, rawRepositoryId);
+    const parsed = comparePerformanceRunsSchema.safeParse(rawInput ?? {});
+    if (!parsed.success) {
+      const details = parsed.error.issues.map((i) => i.message);
+      throw new BadRequestException({
+        message: details[0] ?? 'Invalid performance comparison payload',
+        errors: details,
+      });
+    }
+
+    const { baselineRunId, candidateRunId, thresholds } = parsed.data;
+    const baseRes = await this.database.query<PerformanceRunRow>(
+      `SELECT * FROM performance_test_runs
+       WHERE id = $1 AND repository_id = $2 AND organization_id = $3
+       LIMIT 1`,
+      [baselineRunId, repo.id, repo.organization_id],
+    );
+    const baselineRow = baseRes.rows[0];
+    if (!baselineRow) {
+      throw new NotFoundException('Baseline performance run not found');
+    }
+
+    const candRes = await this.database.query<PerformanceRunRow>(
+      `SELECT * FROM performance_test_runs
+       WHERE id = $1 AND repository_id = $2 AND organization_id = $3
+       LIMIT 1`,
+      [candidateRunId, repo.id, repo.organization_id],
+    );
+    const candidateRow = candRes.rows[0];
+    if (!candidateRow) {
+      throw new NotFoundException('Candidate performance run not found');
+    }
+
+    return this.buildComparisonResponse(baselineRow, candidateRow, thresholds);
+  }
+
+  async comparePerformanceRunToBaseline(
+    actorUserId: string,
+    rawCandidateRunId: string,
+    rawBaselineRunId?: string,
+    rawThresholds?: {
+      p95LatencyMs?: string;
+      errorRatePercent?: string;
+      regressionPercent?: string;
+    },
+  ): Promise<PerformanceComparisonReportResponse> {
+    const candidateRunId = assertValidOrganizationId(rawCandidateRunId);
+    const candRes = await this.database.query<PerformanceRunRow>(
+      `SELECT * FROM performance_test_runs WHERE id = $1 LIMIT 1`,
+      [candidateRunId],
+    );
+    const candidateRow = candRes.rows[0];
+    if (!candidateRow) {
+      throw new NotFoundException('Performance run not found');
+    }
+    await this.organizationsService.requireMembershipOrNotFound(
+      actorUserId,
+      candidateRow.organization_id,
+    );
+
+    const parsedThresholds = performanceThresholdsQuerySchema.safeParse({
+      ...(rawThresholds?.p95LatencyMs !== undefined && rawThresholds.p95LatencyMs !== ''
+        ? { p95LatencyMs: rawThresholds.p95LatencyMs }
+        : {}),
+      ...(rawThresholds?.errorRatePercent !== undefined && rawThresholds.errorRatePercent !== ''
+        ? { errorRatePercent: rawThresholds.errorRatePercent }
+        : {}),
+      ...(rawThresholds?.regressionPercent !== undefined && rawThresholds.regressionPercent !== ''
+        ? { regressionPercent: rawThresholds.regressionPercent }
+        : {}),
+    });
+    if (!parsedThresholds.success) {
+      const details = parsedThresholds.error.issues.map((i) => i.message);
+      throw new BadRequestException({
+        message: details[0] ?? 'Invalid comparison thresholds',
+        errors: details,
+      });
+    }
+
+    let baselineRow: PerformanceRunRow | undefined;
+    if (rawBaselineRunId && rawBaselineRunId.trim().length > 0) {
+      const baselineRunId = assertValidOrganizationId(rawBaselineRunId.trim());
+      const baseRes = await this.database.query<PerformanceRunRow>(
+        `SELECT * FROM performance_test_runs
+         WHERE id = $1 AND repository_id = $2 AND organization_id = $3
+         LIMIT 1`,
+        [baselineRunId, candidateRow.repository_id, candidateRow.organization_id],
+      );
+      baselineRow = baseRes.rows[0];
+    } else if (candidateRow.baseline_run_id) {
+      const baseRes = await this.database.query<PerformanceRunRow>(
+        `SELECT * FROM performance_test_runs
+         WHERE id = $1 AND repository_id = $2 AND organization_id = $3
+         LIMIT 1`,
+        [
+          candidateRow.baseline_run_id,
+          candidateRow.repository_id,
+          candidateRow.organization_id,
+        ],
+      );
+      baselineRow = baseRes.rows[0];
+    } else {
+      const prevRes = await this.database.query<PerformanceRunRow>(
+        `SELECT * FROM performance_test_runs
+         WHERE repository_id = $1 AND organization_id = $2 AND id <> $3
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [candidateRow.repository_id, candidateRow.organization_id, candidateRow.id],
+      );
+      baselineRow = prevRes.rows[0];
+    }
+
+    if (!baselineRow) {
+      throw new NotFoundException('Baseline performance run not found');
+    }
+
+    return this.buildComparisonResponse(
+      baselineRow,
+      candidateRow,
+      parsedThresholds.data,
+    );
   }
 }

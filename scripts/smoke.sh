@@ -1435,6 +1435,123 @@ if [[ "${foreign_perf_code}" != "404" ]]; then
   exit 1
 fi
 
+# TEA-27: Second Locust run against baseline, multi-run comparison, reports, validation & isolation
+bad_perf_url_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d '{"tool":"k6","scenarioName":"bad-url","targetUrl":"ftp://invalid.example.com"}' \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/performance-tests")"
+if [[ "${bad_perf_url_code}" != "400" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 400 for invalid performance targetUrl, got ${bad_perf_url_code}" >&2
+  exit 1
+fi
+
+perf_reg_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d "{\"tool\":\"locust\",\"scenarioName\":\"smoke-locust-regressed\",\"targetUrl\":\"https://staging.example.com/api\",\"baselineRunId\":\"${perf_run_id}\",\"limits\":{\"virtualUsers\":20,\"spawnRate\":5,\"durationSeconds\":10,\"maxMemoryMb\":512,\"maxCpus\":2,\"maxRequestsPerSecond\":200},\"metrics\":{\"responseTimesMs\":[120,160,220,300],\"totalRequests\":60,\"failedRequests\":6,\"durationSeconds\":10,\"concurrency\":20,\"peakConcurrency\":20,\"cpuPercent\":72,\"memoryMb\":280,\"peakMemoryMb\":310,\"networkInKb\":512,\"networkOutKb\":256}}" \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/performance-tests")"
+perf_reg_code="$(echo "${perf_reg_resp}" | tail -n 1)"
+perf_reg_body="$(echo "${perf_reg_resp}" | sed '$d')"
+if [[ "${perf_reg_code}" != "201" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 201 from Locust performance run, got ${perf_reg_code}: ${perf_reg_body}" >&2
+  exit 1
+fi
+echo "${perf_reg_body}" | grep -q '"tool":"locust"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: Locust performance run missing tool locust: ${perf_reg_body}" >&2
+  exit 1
+}
+echo "${perf_reg_body}" | grep -q '"verdict":"regressed"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: Locust performance run missing regressed verdict: ${perf_reg_body}" >&2
+  exit 1
+}
+echo "${perf_reg_body}" | grep -q '"status":"failed"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: Locust performance run report missing failed status: ${perf_reg_body}" >&2
+  exit 1
+}
+perf_reg_id="$(echo "${perf_reg_body}" | sed -n 's/.*"runId":"\([^"]*\)".*/\1/p' | head -n 1)"
+
+perf_list_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/performance-tests")"
+echo "${perf_list_body}" | grep -q "${perf_run_id}" || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: performance run list missing baseline run ${perf_run_id}" >&2
+  exit 1
+}
+echo "${perf_list_body}" | grep -q "${perf_reg_id}" || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: performance run list missing regressed run ${perf_reg_id}" >&2
+  exit 1
+}
+
+perf_cmp_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d "{\"baselineRunId\":\"${perf_run_id}\",\"candidateRunId\":\"${perf_reg_id}\",\"thresholds\":{\"p95LatencyMs\":250,\"errorRatePercent\":2,\"regressionPercent\":15}}" \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/performance-tests/compare")"
+perf_cmp_code="$(echo "${perf_cmp_resp}" | tail -n 1)"
+perf_cmp_body="$(echo "${perf_cmp_resp}" | sed '$d')"
+if [[ "${perf_cmp_code}" != "200" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 200 from performance compare POST, got ${perf_cmp_code}: ${perf_cmp_body}" >&2
+  exit 1
+fi
+echo "${perf_cmp_body}" | grep -q '"hasRegression":true' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: performance compare POST missing hasRegression:true: ${perf_cmp_body}" >&2
+  exit 1
+}
+echo "${perf_cmp_body}" | grep -q '"cpuPercent":' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: performance compare POST missing cpuPercent delta: ${perf_cmp_body}" >&2
+  exit 1
+}
+
+perf_cmp_get_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
+  "${WEB_URL%/}/api/v1/performance-runs/${perf_reg_id}/compare?baselineRunId=${perf_run_id}&regressionPercent=15")"
+perf_cmp_get_code="$(echo "${perf_cmp_get_resp}" | tail -n 1)"
+perf_cmp_get_body="$(echo "${perf_cmp_get_resp}" | sed '$d')"
+if [[ "${perf_cmp_get_code}" != "200" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 200 from performance compare GET, got ${perf_cmp_get_code}: ${perf_cmp_get_body}" >&2
+  exit 1
+fi
+echo "${perf_cmp_get_body}" | grep -q '"verdict":"regressed"' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: performance compare GET missing regressed verdict: ${perf_cmp_get_body}" >&2
+  exit 1
+}
+
+missing_base_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d "{\"baselineRunId\":\"00000000-0000-4000-8000-000000000099\",\"candidateRunId\":\"${perf_reg_id}\"}" \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/performance-tests/compare")"
+if [[ "${missing_base_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for missing baseline run in compare, got ${missing_base_code}" >&2
+  exit 1
+fi
+
+foreign_cmp_get_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/performance-runs/${perf_reg_id}/compare?baselineRunId=${perf_run_id}")"
+if [[ "${foreign_cmp_get_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider performance compare GET, got ${foreign_cmp_get_code}" >&2
+  exit 1
+fi
+
+foreign_cmp_post_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
+  -X POST -H 'Content-Type: application/json' \
+  -d "{\"baselineRunId\":\"${perf_run_id}\",\"candidateRunId\":\"${perf_reg_id}\"}" \
+  "${WEB_URL%/}/api/v1/repositories/${repo_id}/performance-tests/compare")"
+if [[ "${foreign_cmp_post_code}" != "404" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 404 for outsider performance compare POST, got ${foreign_cmp_post_code}" >&2
+  exit 1
+fi
+
 # TEA-19: Security scan endpoints (T114-T117) + safe production policy + report + cross-org isolation
 sec_resp="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -w $'\n%{http_code}' \
   -X POST -H 'Content-Type: application/json' \

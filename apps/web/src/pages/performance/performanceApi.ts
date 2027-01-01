@@ -40,6 +40,42 @@ export interface PerformanceMetricsSnapshot {
   measuredAt: string;
 }
 
+export interface PerformanceThresholds {
+  p95LatencyMs: number;
+  errorRatePercent: number;
+  regressionPercent: number;
+}
+
+export interface MetricDelta {
+  baseline: number;
+  current: number;
+  delta: number;
+  deltaPercent: number;
+  regressed: boolean;
+}
+
+export interface PerformanceRegressionComparison {
+  baselineRunId: string;
+  currentRunId?: string;
+  hasRegression: boolean;
+  p95Latency?: MetricDelta;
+  avgLatency?: MetricDelta;
+  throughputRps?: MetricDelta;
+  errorRatePercent?: MetricDelta;
+  memoryMb?: MetricDelta;
+  cpuPercent?: MetricDelta;
+  verdict: 'improved' | 'stable' | 'regressed';
+  findings: string[];
+}
+
+export interface PerformanceReport {
+  status: 'passed' | 'warning' | 'failed';
+  headline: string;
+  thresholds?: PerformanceThresholds;
+  breaches: string[];
+  recommendations: string[];
+}
+
 export interface PerformanceRunResponse {
   id: string;
   runId: string;
@@ -54,19 +90,17 @@ export interface PerformanceRunResponse {
   limits: PerformanceLimits;
   command: string[];
   metrics: PerformanceMetricsSnapshot;
-  comparison: {
-    baselineRunId: string;
-    hasRegression: boolean;
-    verdict: 'improved' | 'stable' | 'regressed';
-    findings: string[];
-  } | null;
-  report: {
-    status: 'passed' | 'warning' | 'failed';
-    headline: string;
-    breaches: string[];
-    recommendations: string[];
-  };
+  comparison: PerformanceRegressionComparison | null;
+  report: PerformanceReport;
   createdAt: string;
+}
+
+export interface PerformanceComparisonReportResponse {
+  repositoryId: string;
+  baselineRun: PerformanceRunResponse;
+  candidateRun: PerformanceRunResponse;
+  comparison: PerformanceRegressionComparison;
+  report: PerformanceReport;
 }
 
 async function parseError(res: Response, fallback: string): Promise<Error> {
@@ -90,14 +124,21 @@ export async function runPerformanceTest(
     scenarioName: string;
     targetUrl?: string;
     branch?: string;
+    baselineRunId?: string;
     limits?: Partial<PerformanceLimits>;
+    thresholds?: Partial<PerformanceThresholds>;
     metrics?: {
       responseTimesMs?: number[];
       totalRequests?: number;
       failedRequests?: number;
       durationSeconds?: number;
+      concurrency?: number;
+      peakConcurrency?: number;
       cpuPercent?: number;
       memoryMb?: number;
+      peakMemoryMb?: number;
+      networkInKb?: number;
+      networkOutKb?: number;
     };
   },
 ): Promise<PerformanceRunResponse> {
@@ -112,6 +153,27 @@ export async function runPerformanceTest(
   );
   if (!res.ok) throw await parseError(res, 'Unable to run performance test.');
   return (await res.json()) as PerformanceRunResponse;
+}
+
+export async function comparePerformanceRuns(
+  repositoryId: string,
+  input: {
+    baselineRunId: string;
+    candidateRunId: string;
+    thresholds?: Partial<PerformanceThresholds>;
+  },
+): Promise<PerformanceComparisonReportResponse> {
+  const res = await fetch(
+    `/api/v1/repositories/${encodeURIComponent(repositoryId)}/performance-tests/compare`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(input),
+    },
+  );
+  if (!res.ok) throw await parseError(res, 'Unable to compare performance runs.');
+  return (await res.json()) as PerformanceComparisonReportResponse;
 }
 
 export async function listPerformanceRuns(

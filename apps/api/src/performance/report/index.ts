@@ -22,12 +22,14 @@ export interface MetricDelta {
 
 export interface PerformanceRegressionComparison {
   baselineRunId: string;
+  currentRunId?: string;
   hasRegression: boolean;
   p95Latency: MetricDelta;
   avgLatency: MetricDelta;
   throughputRps: MetricDelta;
   errorRatePercent: MetricDelta;
   memoryMb: MetricDelta;
+  cpuPercent?: MetricDelta;
   verdict: 'improved' | 'stable' | 'regressed';
   findings: string[];
 }
@@ -73,6 +75,7 @@ export function comparePerformanceMetrics(
   baseline: PerformanceMetricsSnapshot,
   current: PerformanceMetricsSnapshot,
   thresholds: PerformanceThresholds = DEFAULT_PERFORMANCE_THRESHOLDS,
+  currentRunId?: string,
 ): PerformanceRegressionComparison {
   const p95Latency = computeDelta(
     baseline.responseTime.p95Ms,
@@ -104,6 +107,12 @@ export function comparePerformanceMetrics(
     'lower_is_better',
     thresholds.regressionPercent,
   );
+  const cpuPercent = computeDelta(
+    baseline.resourceUsage.cpuPercent,
+    current.resourceUsage.cpuPercent,
+    'lower_is_better',
+    thresholds.regressionPercent,
+  );
 
   const findings: string[] = [];
   if (p95Latency.regressed) {
@@ -131,6 +140,11 @@ export function comparePerformanceMetrics(
       `Memory usage increased by ${memoryMb.deltaPercent}% (${memoryMb.baseline}MB -> ${memoryMb.current}MB).`,
     );
   }
+  if (cpuPercent.regressed) {
+    findings.push(
+      `CPU usage increased by ${cpuPercent.deltaPercent}% (${cpuPercent.baseline}% -> ${cpuPercent.current}%).`,
+    );
+  }
 
   const hasRegression = findings.length > 0;
   const improved =
@@ -141,12 +155,14 @@ export function comparePerformanceMetrics(
 
   return {
     baselineRunId,
+    ...(currentRunId ? { currentRunId } : {}),
     hasRegression,
     p95Latency,
     avgLatency,
     throughputRps,
     errorRatePercent,
     memoryMb,
+    cpuPercent,
     verdict: hasRegression ? 'regressed' : improved ? 'improved' : 'stable',
     findings,
   };
