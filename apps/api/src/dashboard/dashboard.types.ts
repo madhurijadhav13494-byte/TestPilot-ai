@@ -5,6 +5,13 @@ export interface DashboardRepositoryOption {
   fullName: string;
 }
 
+export interface DashboardFilterOptions {
+  branches: string[];
+  commits: string[];
+  categories: string[];
+  statuses: string[];
+}
+
 export interface DashboardRepositoryItem {
   id: string;
   fullName: string;
@@ -238,6 +245,7 @@ export interface DashboardSectionMeta {
 export interface DashboardAggregateResponse {
   organizationId: string;
   filters: DashboardFilters;
+  filterOptions: DashboardFilterOptions;
   repositories: DashboardRepositoryOption[];
   repositoryItems: DashboardRepositoryItem[];
   totals: {

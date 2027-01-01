@@ -470,6 +470,20 @@ test.describe('TesyPilot AI platform smoke', () => {
       'filled',
     );
 
+    // FR-049: Exercise all dashboard filter controls, active chips, chip removal, and reset
+    await page.getByTestId('dashboard-branch-filter').fill('main');
+    await page.getByTestId('dashboard-commit-filter').fill('abc1234');
+    await page.getByTestId('dashboard-category-filter').fill('runtime');
+    await page.getByTestId('dashboard-status-filter').selectOption('failed');
+    await page.getByTestId('dashboard-from-date-filter').fill('2026-01-01');
+    await page.getByTestId('dashboard-to-date-filter').fill('2027-12-31');
+    await expect(page.getByTestId('dashboard-active-filters')).toContainText('6 filters active');
+    await expect(page.getByTestId('dashboard-active-filter-chips')).toBeVisible();
+    await page.getByTestId('dashboard-clear-filter-commit').click();
+    await expect(page.getByTestId('dashboard-active-filters')).toContainText('5 filters active');
+    await page.getByTestId('dashboard-clear-filters').click();
+    await expect(page.getByTestId('dashboard-active-filters')).toHaveCount(0);
+
     // Navigate to Reports & Notifications from sidebar and verify history, weekly report, and settings
     await page.getByTestId('sidebar-link-reports').click();
     await expect(page).toHaveURL(/\/reports$/);

@@ -8,6 +8,13 @@ export interface DashboardFilters {
   toDate?: string;
 }
 
+export interface DashboardFilterOptions {
+  branches: string[];
+  commits: string[];
+  categories: string[];
+  statuses: string[];
+}
+
 export interface DashboardRepositoryItem {
   id: string;
   fullName: string;
@@ -190,6 +197,7 @@ export interface DashboardSectionMeta {
 export interface DashboardAggregateResponse {
   organizationId: string;
   filters: DashboardFilters;
+  filterOptions?: DashboardFilterOptions;
   repositories: Array<{ id: string; fullName: string }>;
   repositoryItems?: DashboardRepositoryItem[];
   totals: {

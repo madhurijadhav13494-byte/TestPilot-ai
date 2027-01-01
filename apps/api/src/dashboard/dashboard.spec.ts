@@ -41,13 +41,19 @@ describe('Dashboard filters (T079 / Story 8.3)', () => {
     expect(built.params[6]).toBe('2026-12-31T23:59:59.999Z');
   });
 
-  it('normalizes date-only bounds and rejects invalid dates', () => {
+  it('normalizes date-only bounds and rejects invalid dates and inverted ranges', () => {
     expect(normalizeDateBound('2026-12-15', false)).toBe('2026-12-15T00:00:00.000Z');
     expect(normalizeDateBound('2026-12-15', true)).toBe('2026-12-15T23:59:59.999Z');
     expect(normalizeDateBound('not-a-date', false)).toBeNull();
     expect(() => parseDashboardFilters({ fromDate: 'invalid-date' })).toThrow(
       'Invalid fromDate filter value',
     );
+    expect(() => parseDashboardFilters({ toDate: 'invalid-date' })).toThrow(
+      'Invalid toDate filter value',
+    );
+    expect(() =>
+      parseDashboardFilters({ fromDate: '2026-12-31', toDate: '2026-12-01' }),
+    ).toThrow('Invalid date range: fromDate must be on or before toDate');
   });
 });
 
@@ -471,5 +477,170 @@ describe('DashboardService (T077 / Stories 8.1-8.3)', () => {
     expect(data.repositoryTrends[0].trendDirection).toBe('improving');
     expect(data.failedTests).toHaveLength(1);
     expect(data.failedTests[0].errorMessage).toContain('1 test(s) failed');
+  });
+
+  it('filters executions, generations, and issues accurately by category, commit, branch, and execution status and returns filterOptions (FR-049)', async () => {
+    const recordedQueries: Array<{ sql: string; params: unknown[] }> = [];
+    const fakeDb = {
+      async query(sql: string, params: unknown[] = []) {
+        recordedQueries.push({ sql, params });
+        if (sql.includes('FROM repositories')) {
+          return makeResult([
+            {
+              id: REPO_A,
+              full_name: 'alpha/api',
+              default_branch: 'main',
+              selected_branches: ['main', 'develop'],
+              sync_status: 'synced',
+              created_at: '2026-12-01T10:00:00.000Z',
+            },
+          ]);
+        }
+        if (sql.includes('FROM test_executions')) {
+          return makeResult([
+            {
+              id: 'exec-api',
+              repository_id: REPO_A,
+              branch: 'develop',
+              commit_sha: 'abc1234',
+              framework: 'vitest',
+              status: 'failed',
+              summary: { durationMs: 500 },
+              test_results: [
+                {
+                  name: 'unit helper',
+                  file: 'src/util.spec.ts',
+                  status: 'passed',
+                  category: 'unit',
+                  durationMs: 100,
+                },
+                {
+                  name: 'GET /orders returns 200',
+                  file: 'src/orders.api.spec.ts',
+                  status: 'failed',
+                  category: 'api',
+                  durationMs: 400,
+                  errorMessage: 'Expected 200 got 500',
+                },
+              ],
+              started_at: '2026-12-30T10:00:00.000Z',
+              finished_at: '2026-12-30T10:00:00.500Z',
+              created_at: '2026-12-30T10:00:00.000Z',
+            },
+            {
+              id: 'exec-unit-only',
+              repository_id: REPO_A,
+              branch: 'develop',
+              commit_sha: 'abc1234',
+              framework: 'vitest',
+              status: 'failed',
+              summary: { durationMs: 300 },
+              test_results: [
+                {
+                  name: 'math fails',
+                  file: 'src/math.spec.ts',
+                  status: 'failed',
+                  category: 'unit',
+                  durationMs: 300,
+                  errorMessage: 'Assertion failed',
+                },
+              ],
+              started_at: '2026-12-30T11:00:00.000Z',
+              finished_at: '2026-12-30T11:00:00.300Z',
+              created_at: '2026-12-30T11:00:00.000Z',
+            },
+          ]);
+        }
+        if (sql.includes('FROM test_generations')) {
+          return makeResult([
+            {
+              id: 'gen-unit',
+              repository_id: REPO_A,
+              categories: ['unit'],
+              framework: 'vitest',
+              language: 'TypeScript',
+              status: 'approved',
+              validation_status: 'valid',
+              generated_tests: [
+                { id: 'tc-u', category: 'unit', title: 'unit test', reviewStatus: 'approved' },
+              ],
+              created_at: '2026-12-30T09:00:00.000Z',
+            },
+            {
+              id: 'gen-api',
+              repository_id: REPO_A,
+              categories: ['api'],
+              framework: 'vitest',
+              language: 'TypeScript',
+              status: 'approved',
+              validation_status: 'valid',
+              generated_tests: [
+                { id: 'tc-a', category: 'api', title: 'api contract test', reviewStatus: 'approved' },
+              ],
+              created_at: '2026-12-30T09:30:00.000Z',
+            },
+          ]);
+        }
+        if (sql.includes('FROM detected_issues')) {
+          return makeResult([
+            {
+              id: 'issue-api',
+              repository_id: REPO_A,
+              execution_id: 'exec-api',
+              title: 'Orders endpoint 500',
+              category: 'api',
+              kind: 'confirmed_failure',
+              severity: 'high',
+              status: 'open',
+              file_path: 'src/orders.ts',
+              created_at: '2026-12-30T10:01:00.000Z',
+            },
+          ]);
+        }
+        return makeResult([]);
+      },
+    } as unknown as DatabaseService;
+
+    const fakeOrgs = {
+      async requireMembershipOrNotFound() {
+        return { role: 'admin', organizationId: ORG_A };
+      },
+    } as unknown as OrganizationsService;
+
+    const service = new DashboardService(fakeDb, fakeOrgs);
+    const data = await service.getOrganizationDashboard(USER_A, ORG_A, {
+      repositoryId: REPO_A,
+      branch: 'develop',
+      commit: 'abc1234',
+      category: 'API',
+      status: 'failed',
+      fromDate: '2026-12-01',
+      toDate: '2026-12-31',
+    });
+
+    // Only the matching API test result and execution should be counted
+    expect(data.totals.executionsCount).toBe(1);
+    expect(data.totals.testsTotal).toBe(1);
+    expect(data.totals.testsFailed).toBe(1);
+    expect(data.totals.testsPassed).toBe(0);
+    expect(data.failedTests).toHaveLength(1);
+    expect(data.failedTests[0].testName).toBe('GET /orders returns 200');
+    expect(data.generatedTests.runsCount).toBe(1);
+    expect(data.generatedTests.totalCount).toBe(1);
+    expect(data.generatedTests.items[0].category).toBe('api');
+
+    // detected_issues should be scoped by execution_id (not status = 'failed') and LOWER(category)
+    const issuesQuery = recordedQueries.find((q) => q.sql.includes('FROM detected_issues'));
+    expect(issuesQuery?.sql).toContain('LOWER(category) = LOWER(');
+    expect(issuesQuery?.sql).toContain('execution_id = ANY(');
+    expect(issuesQuery?.sql).not.toContain('status = $');
+    expect(issuesQuery?.params).toContainEqual(['exec-api']);
+
+    // filterOptions aggregates unique sorted values from loaded org records
+    expect(data.filterOptions.branches).toEqual(['develop', 'main']);
+    expect(data.filterOptions.commits).toEqual(['abc1234']);
+    expect(data.filterOptions.categories).toEqual(['api', 'unit']);
+    expect(data.filterOptions.statuses).toContain('failed');
+    expect(data.filterOptions.statuses).toContain('open');
   });
 });

@@ -32,6 +32,17 @@ const TEST_CATEGORIES = [
   'security',
 ] as const;
 
+const DEFAULT_STATUS_OPTIONS = [
+  'queued',
+  'running',
+  'completed',
+  'failed',
+  'timeout',
+  'cancelled',
+  'open',
+  'resolved',
+] as const;
+
 function formatShortTime(value: string | null | undefined): string {
   if (!value) return '—';
   const d = new Date(value);
@@ -221,20 +232,33 @@ export function DashboardPage({
     [],
   );
 
+  const hasInvalidDateRange = Boolean(
+    filters.fromDate && filters.toDate && filters.fromDate > filters.toDate,
+  );
+
   useEffect(() => {
     if (!currentUser || !selectedOrgId) return;
+    if (hasInvalidDateRange) {
+      setError('Invalid date range: From Date must be on or before To Date.');
+      setLoading(false);
+      return;
+    }
     const controller = new AbortController();
     void loadDashboard(selectedOrgId, filters, controller.signal);
     return () => controller.abort();
-  }, [currentUser, selectedOrgId, filters, loadDashboard]);
+  }, [currentUser, selectedOrgId, filters, hasInvalidDateRange, loadDashboard]);
 
   const handleRetry = useCallback(() => {
+    if (hasInvalidDateRange) {
+      setError('Invalid date range: From Date must be on or before To Date.');
+      return;
+    }
     if (selectedOrgId) {
       void loadDashboard(selectedOrgId, filters);
     } else {
       void loadOrgs();
     }
-  }, [selectedOrgId, filters, loadDashboard, loadOrgs]);
+  }, [hasInvalidDateRange, selectedOrgId, filters, loadDashboard, loadOrgs]);
 
   if (!currentUser && !sessionLoading) {
     return (
@@ -339,9 +363,41 @@ export function DashboardPage({
   const historyHasData = testHistory.length > 0;
   const teamHasData = teamActivity.length > 0;
 
-  const activeFilterCount = Object.values(filters).filter(
-    (v) => typeof v === 'string' && v.trim().length > 0,
-  ).length;
+  const activeFilterEntries: Array<{ key: keyof DashboardFilters; label: string; value: string }> = [];
+  if (filters.repositoryId) {
+    const repoName =
+      data?.repositories.find((r) => r.id === filters.repositoryId)?.fullName ??
+      filters.repositoryId;
+    activeFilterEntries.push({ key: 'repositoryId', label: 'Repository', value: repoName });
+  }
+  if (filters.branch) {
+    activeFilterEntries.push({ key: 'branch', label: 'Branch', value: filters.branch });
+  }
+  if (filters.commit) {
+    activeFilterEntries.push({ key: 'commit', label: 'Commit', value: filters.commit });
+  }
+  if (filters.category) {
+    activeFilterEntries.push({ key: 'category', label: 'Category', value: filters.category });
+  }
+  if (filters.status) {
+    activeFilterEntries.push({ key: 'status', label: 'Status', value: filters.status });
+  }
+  if (filters.fromDate) {
+    activeFilterEntries.push({ key: 'fromDate', label: 'From', value: filters.fromDate });
+  }
+  if (filters.toDate) {
+    activeFilterEntries.push({ key: 'toDate', label: 'To', value: filters.toDate });
+  }
+  const activeFilterCount = activeFilterEntries.length;
+
+  const branchOptions = data?.filterOptions?.branches ?? [];
+  const commitOptions = data?.filterOptions?.commits ?? [];
+  const categoryOptions = Array.from(
+    new Set<string>([...TEST_CATEGORIES, ...(data?.filterOptions?.categories ?? [])]),
+  );
+  const statusOptions = Array.from(
+    new Set<string>([...DEFAULT_STATUS_OPTIONS, ...(data?.filterOptions?.statuses ?? [])]),
+  );
 
   return (
     <section
@@ -411,6 +467,7 @@ export function DashboardPage({
             <span>Branch</span>
             <input
               type="text"
+              list="dashboard-branch-options"
               placeholder="e.g. main"
               value={filters.branch ?? ''}
               data-testid="dashboard-branch-filter"
@@ -418,11 +475,17 @@ export function DashboardPage({
                 setFilters((prev) => ({ ...prev, branch: e.target.value || undefined }))
               }
             />
+            <datalist id="dashboard-branch-options">
+              {branchOptions.map((branch) => (
+                <option key={branch} value={branch} />
+              ))}
+            </datalist>
           </label>
           <label className="form-field">
             <span>Commit SHA</span>
             <input
               type="text"
+              list="dashboard-commit-options"
               placeholder="Commit SHA"
               value={filters.commit ?? ''}
               data-testid="dashboard-commit-filter"
@@ -430,6 +493,11 @@ export function DashboardPage({
                 setFilters((prev) => ({ ...prev, commit: e.target.value || undefined }))
               }
             />
+            <datalist id="dashboard-commit-options">
+              {commitOptions.map((commit) => (
+                <option key={commit} value={commit} />
+              ))}
+            </datalist>
           </label>
           <label className="form-field">
             <span>Test Category</span>
@@ -444,7 +512,7 @@ export function DashboardPage({
               }
             />
             <datalist id="dashboard-category-options">
-              {TEST_CATEGORIES.map((cat) => (
+              {categoryOptions.map((cat) => (
                 <option key={cat} value={cat} />
               ))}
             </datalist>
@@ -459,14 +527,11 @@ export function DashboardPage({
               }
             >
               <option value="">All statuses</option>
-              <option value="queued">queued</option>
-              <option value="running">running</option>
-              <option value="completed">completed</option>
-              <option value="failed">failed</option>
-              <option value="timeout">timeout</option>
-              <option value="cancelled">cancelled</option>
-              <option value="open">open</option>
-              <option value="resolved">resolved</option>
+              {statusOptions.map((status) => (
+                <option key={status} value={status}>
+                  {status}
+                </option>
+              ))}
             </select>
           </label>
           <label className="form-field">
@@ -492,6 +557,45 @@ export function DashboardPage({
             />
           </label>
         </div>
+        {hasInvalidDateRange && (
+          <div
+            className="auth-alert auth-alert--error"
+            role="alert"
+            data-testid="dashboard-filter-error"
+            style={{ marginTop: '0.75rem' }}
+          >
+            <span>Invalid date range: From Date must be on or before To Date.</span>
+          </div>
+        )}
+        {activeFilterEntries.length > 0 && (
+          <div
+            className="dashboard-filter-chips"
+            data-testid="dashboard-active-filter-chips"
+            aria-label="Active filters"
+          >
+            {activeFilterEntries.map((entry) => (
+              <span key={entry.key} className="dashboard-filter-chip">
+                <span>
+                  {entry.label}: <strong>{entry.value}</strong>
+                </span>
+                <button
+                  type="button"
+                  className="dashboard-filter-chip-remove"
+                  aria-label={`Remove ${entry.label} filter`}
+                  data-testid={`dashboard-clear-filter-${entry.key}`}
+                  onClick={() =>
+                    setFilters((prev) => ({
+                      ...prev,
+                      [entry.key]: undefined,
+                    }))
+                  }
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
         <div className="hero-actions" style={{ marginTop: '0.75rem' }}>
           <button
             type="button"

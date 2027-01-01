@@ -605,10 +605,84 @@ describe('DashboardPage (T078 / Stories 8.1-8.3)', () => {
     });
 
     expect(screen.getByTestId('dashboard-active-filters')).toHaveTextContent('7 filters active');
+    expect(screen.getByTestId('dashboard-active-filter-chips')).toBeInTheDocument();
+
+    // Removing an individual chip updates the active count and request
+    fireEvent.click(screen.getByTestId('dashboard-clear-filter-branch'));
+    await waitFor(() => {
+      expect(screen.getByTestId('dashboard-active-filters')).toHaveTextContent('6 filters active');
+      const last = requestedUrls[requestedUrls.length - 1] ?? '';
+      expect(last).not.toContain('branch=');
+      expect(last).toContain('commit=def5678');
+    });
+
+    // Inverted date range displays inline validation error without firing a bad request
+    const requestsBeforeInvalid = requestedUrls.length;
+    fireEvent.change(screen.getByTestId('dashboard-from-date-filter'), {
+      target: { value: '2027-01-01' },
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('dashboard-filter-error')).toHaveTextContent(
+        'From Date must be on or before To Date',
+      );
+    });
+    expect(requestedUrls.length).toBe(requestsBeforeInvalid);
 
     fireEvent.click(screen.getByTestId('dashboard-clear-filters'));
     await waitFor(() => {
       expect(screen.queryByTestId('dashboard-active-filters')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('dashboard-filter-error')).not.toBeInTheDocument();
     });
+  });
+
+  it('populates branch, commit, and category datalist suggestions from filterOptions', async () => {
+    mockFetchForDashboard(async (url) => {
+      if (url.includes('/api/v1/orgs/org-1/dashboard')) {
+        return new Response(
+          JSON.stringify({
+            ...filledPayload,
+            filterOptions: {
+              branches: ['main', 'release/v1'],
+              commits: ['abc1234', 'def5678'],
+              categories: ['custom-cat'],
+              statuses: ['failed', 'completed'],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    render(
+      <DashboardPage
+        currentUser={mockUser}
+        sessionLoading={false}
+        onNavigateLogin={vi.fn()}
+        onNavigateRegister={vi.fn()}
+        onNavigateHome={vi.fn()}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId('dashboard-section-overview')).toHaveAttribute(
+        'data-section-state',
+        'filled',
+      );
+    });
+
+    const branchOptions = Array.from(
+      document.querySelectorAll('#dashboard-branch-options option'),
+    ).map((el) => el.getAttribute('value'));
+    const commitOptions = Array.from(
+      document.querySelectorAll('#dashboard-commit-options option'),
+    ).map((el) => el.getAttribute('value'));
+    const categoryOptions = Array.from(
+      document.querySelectorAll('#dashboard-category-options option'),
+    ).map((el) => el.getAttribute('value'));
+
+    expect(branchOptions).toEqual(['main', 'release/v1']);
+    expect(commitOptions).toEqual(['abc1234', 'def5678']);
+    expect(categoryOptions).toContain('custom-cat');
   });
 });

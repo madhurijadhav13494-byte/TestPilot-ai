@@ -6,6 +6,7 @@ import type {
   DashboardAggregateResponse,
   DashboardCoverageReportItem,
   DashboardFailedTestItem,
+  DashboardFilterOptions,
   DashboardGeneratedTestItem,
   DashboardIssueItem,
   DashboardModuleBreakdown,
@@ -26,6 +27,8 @@ import type {
 import {
   appendDateRangeConditions,
   buildExecutionFilterClause,
+  EXECUTION_STATUSES,
+  isExecutionStatusFilter,
   parseDashboardFilters,
 } from './filters';
 
@@ -306,6 +309,15 @@ export class DashboardService {
        LIMIT 200`,
       execFilter.params,
     );
+    const filteredExecRows = categoryLower
+      ? execRes.rows.filter((row) => {
+          const results = Array.isArray(row.test_results) ? row.test_results : [];
+          return results.some(
+            (r) => typeof r.category === 'string' && r.category.toLowerCase() === categoryLower,
+          );
+        })
+      : execRes.rows;
+    const executionIds = filteredExecRows.map((e) => e.id);
 
     // 3. Generated Tests
     const genConditions: string[] = ['organization_id = $1'];
@@ -329,29 +341,43 @@ export class DashboardService {
     );
 
     // 4. Detected Issues / Bug Reports
-    const issueConditions: string[] = ['organization_id = $1'];
-    const issueParams: unknown[] = [organizationId];
-    if (filters.repositoryId) {
-      issueParams.push(filters.repositoryId);
-      issueConditions.push(`repository_id = $${issueParams.length}`);
-    }
-    if (filters.category) {
-      issueParams.push(filters.category);
-      issueConditions.push(`category = $${issueParams.length}`);
-    }
-    if (filters.status) {
-      issueParams.push(filters.status);
-      issueConditions.push(`status = $${issueParams.length}`);
-    }
-    appendDateRangeConditions(issueConditions, issueParams, 'created_at', filters);
-    const issuesRes = await this.database.query<IssueRow>(
-      `SELECT id, repository_id, execution_id, title, category, kind, severity, status, file_path, created_at
-       FROM detected_issues
-       WHERE ${issueConditions.join(' AND ')}
-       ORDER BY created_at DESC
-       LIMIT 500`,
-      issueParams,
+    const statusIsExecutionStatus = Boolean(
+      filters.status && isExecutionStatusFilter(filters.status),
     );
+    const hasIssueExecScope = Boolean(
+      filters.branch || filters.commit || statusIsExecutionStatus,
+    );
+    let issueRows: IssueRow[] = [];
+    if (!hasIssueExecScope || executionIds.length > 0) {
+      const issueConditions: string[] = ['organization_id = $1'];
+      const issueParams: unknown[] = [organizationId];
+      if (filters.repositoryId) {
+        issueParams.push(filters.repositoryId);
+        issueConditions.push(`repository_id = $${issueParams.length}`);
+      }
+      if (filters.category) {
+        issueParams.push(filters.category);
+        issueConditions.push(`LOWER(category) = LOWER($${issueParams.length})`);
+      }
+      if (filters.status && !statusIsExecutionStatus) {
+        issueParams.push(filters.status);
+        issueConditions.push(`status = $${issueParams.length}`);
+      }
+      if (hasIssueExecScope && executionIds.length > 0) {
+        issueParams.push(executionIds);
+        issueConditions.push(`execution_id = ANY($${issueParams.length}::uuid[])`);
+      }
+      appendDateRangeConditions(issueConditions, issueParams, 'created_at', filters);
+      const issuesRes = await this.database.query<IssueRow>(
+        `SELECT id, repository_id, execution_id, title, category, kind, severity, status, file_path, created_at
+         FROM detected_issues
+         WHERE ${issueConditions.join(' AND ')}
+         ORDER BY created_at DESC
+         LIMIT 500`,
+        issueParams,
+      );
+      issueRows = issuesRes.rows;
+    }
 
     // 5. Regression Analysis
     const regConditions: string[] = ['organization_id = $1'];
@@ -502,7 +528,7 @@ export class DashboardService {
       }
       if (filters.category) {
         findingParams.push(filters.category);
-        findingConditions.push(`category = $${findingParams.length}`);
+        findingConditions.push(`LOWER(category) = LOWER($${findingParams.length})`);
       }
       if (hasScanScopedFilter && scanIds.length > 0) {
         findingParams.push(scanIds);
@@ -521,8 +547,9 @@ export class DashboardService {
     }
 
     // 10. Test History
-    const executionIds = execRes.rows.map((e) => e.id);
-    const hasExecScopedFilter = Boolean(filters.branch || filters.commit || filters.status);
+    const hasExecScopedFilter = Boolean(
+      filters.branch || filters.commit || filters.status || categoryLower,
+    );
     let historyRows: HistoryRow[] = [];
     if (!hasExecScopedFilter || executionIds.length > 0) {
       const histConditions: string[] = ['organization_id = $1'];
@@ -631,7 +658,7 @@ export class DashboardService {
     const failedTests: DashboardFailedTestItem[] = [];
     const execCountByRepo = new Map<string, number>();
 
-    for (const row of execRes.rows) {
+    for (const row of filteredExecRows) {
       execCountByRepo.set(row.repository_id, (execCountByRepo.get(row.repository_id) ?? 0) + 1);
       const durationMs = computeDurationMs(row);
       totalDurationMs += durationMs;
@@ -646,13 +673,14 @@ export class DashboardService {
           const itemMatchesCategory =
             !categoryLower ||
             (typeof r.category === 'string' && r.category.toLowerCase() === categoryLower);
+          if (!itemMatchesCategory) return;
           if (r.status === 'passed') {
             testsPassed += 1;
             runPassed += 1;
           } else if (r.status === 'failed' || r.status === 'error') {
             testsFailed += 1;
             runFailed += 1;
-            if (itemMatchesCategory && failedTests.length < 25) {
+            if (failedTests.length < 25) {
               failedTests.push({
                 id: `${row.id}:${idx}`,
                 executionId: row.id,
@@ -776,7 +804,7 @@ export class DashboardService {
     const passRatePercent =
       testsTotal > 0 ? Number(((testsPassed / testsTotal) * 100).toFixed(2)) : 0;
     const avgDurationMs =
-      execRes.rows.length > 0 ? Math.round(totalDurationMs / execRes.rows.length) : 0;
+      filteredExecRows.length > 0 ? Math.round(totalDurationMs / filteredExecRows.length) : 0;
 
     const trends: DashboardTrendPoint[] = Array.from(trendMap.entries())
       .sort(([a], [b]) => a.localeCompare(b))
@@ -790,6 +818,7 @@ export class DashboardService {
       }));
 
     // --- Generated Tests aggregation ---
+    let generatedRunsCount = 0;
     let generatedTotalCount = 0;
     let generatedApprovedCount = 0;
     let generatedValidCount = 0;
@@ -801,10 +830,12 @@ export class DashboardService {
         !categoryLower ||
         (Array.isArray(gen.categories) &&
           gen.categories.some((c) => typeof c === 'string' && c.toLowerCase() === categoryLower));
+      let matchedInBatch = 0;
       if (cases.length > 0) {
         for (const tc of cases) {
           const tcCategory = typeof tc.category === 'string' ? tc.category : (gen.categories?.[0] ?? 'unit');
           if (categoryLower && tcCategory.toLowerCase() !== categoryLower) continue;
+          matchedInBatch += 1;
           generatedTotalCount += 1;
           if (tc.reviewStatus === 'approved' || gen.status === 'approved') generatedApprovedCount += 1;
           if ((tc.validationStatus ?? gen.validation_status) === 'valid') generatedValidCount += 1;
@@ -825,9 +856,13 @@ export class DashboardService {
           }
         }
       } else if (rowMatchesCategory) {
+        matchedInBatch = 1;
         generatedTotalCount += 1;
         if (gen.status === 'approved') generatedApprovedCount += 1;
         if (gen.validation_status === 'valid') generatedValidCount += 1;
+      }
+      if (matchedInBatch > 0) {
+        generatedRunsCount += 1;
       }
     }
 
@@ -850,7 +885,7 @@ export class DashboardService {
     const sevenDaysAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
     const recentIssues: DashboardIssueItem[] = [];
 
-    for (const issue of issuesRes.rows) {
+    for (const issue of issueRows) {
       const sev = issue.severity as keyof typeof bySeverity;
       if (sev in bySeverity) bySeverity[sev] += 1;
       if (issue.status === 'resolved' || issue.status === 'dismissed') {
@@ -1149,10 +1184,79 @@ export class DashboardService {
       )
       .sort((a, b) => b.totalRuns - a.totalRuns || a.fullName.localeCompare(b.fullName));
 
+    // --- Available filter options from loaded organization records ---
+    const branchSet = new Set<string>();
+    const commitSet = new Set<string>();
+    const categorySet = new Set<string>();
+    const statusSet = new Set<string>(EXECUTION_STATUSES);
+    statusSet.add('open');
+    statusSet.add('resolved');
+    const addIfPresent = (target: Set<string>, value: unknown) => {
+      if (typeof value === 'string') {
+        const trimmed = value.trim();
+        if (trimmed.length > 0) target.add(trimmed);
+      }
+    };
+    for (const r of reposRes.rows) {
+      addIfPresent(branchSet, r.default_branch);
+      if (Array.isArray(r.selected_branches)) {
+        for (const b of r.selected_branches) addIfPresent(branchSet, b);
+      }
+    }
+    for (const ex of execRes.rows) {
+      addIfPresent(branchSet, ex.branch);
+      addIfPresent(commitSet, ex.commit_sha);
+      addIfPresent(statusSet, ex.status);
+      if (Array.isArray(ex.test_results)) {
+        for (const tr of ex.test_results) addIfPresent(categorySet, tr.category);
+      }
+    }
+    for (const gen of genRes.rows) {
+      if (Array.isArray(gen.categories)) {
+        for (const c of gen.categories) addIfPresent(categorySet, c);
+      }
+      if (Array.isArray(gen.generated_tests)) {
+        for (const tc of gen.generated_tests) addIfPresent(categorySet, tc.category);
+      }
+    }
+    for (const issue of issueRows) {
+      addIfPresent(categorySet, issue.category);
+      addIfPresent(statusSet, issue.status);
+    }
+    for (const reg of regRes.rows) {
+      addIfPresent(branchSet, reg.base_ref);
+      addIfPresent(branchSet, reg.head_ref);
+    }
+    for (const cov of covRes.rows) {
+      addIfPresent(branchSet, cov.branch);
+      addIfPresent(commitSet, cov.commit_sha);
+    }
+    for (const pr of prRes.rows) {
+      addIfPresent(branchSet, pr.branch);
+      addIfPresent(commitSet, pr.head_sha);
+    }
+    for (const perf of perfRes.rows) {
+      addIfPresent(branchSet, perf.branch);
+      addIfPresent(commitSet, perf.commit_sha);
+      addIfPresent(statusSet, perf.status);
+    }
+    for (const sec of secRes.rows) addIfPresent(statusSet, sec.status);
+    for (const f of secFindingsRows) addIfPresent(categorySet, f.category);
+    for (const ev of repoEventsRes.rows) {
+      addIfPresent(branchSet, ev.branch);
+      addIfPresent(commitSet, ev.commit_sha);
+    }
+    const filterOptions: DashboardFilterOptions = {
+      branches: Array.from(branchSet).sort((a, b) => a.localeCompare(b)),
+      commits: Array.from(commitSet).sort((a, b) => a.localeCompare(b)),
+      categories: Array.from(categorySet).sort((a, b) => a.localeCompare(b)),
+      statuses: Array.from(statusSet).sort((a, b) => a.localeCompare(b)),
+    };
+
     const hasActivityData =
-      execRes.rows.length > 0 ||
-      genRes.rows.length > 0 ||
-      issuesRes.rows.length > 0 ||
+      filteredExecRows.length > 0 ||
+      generatedRunsCount > 0 ||
+      issueRows.length > 0 ||
       regRes.rows.length > 0 ||
       covRes.rows.length > 0 ||
       prRes.rows.length > 0 ||
@@ -1162,12 +1266,12 @@ export class DashboardService {
       secFindingsRows.length > 0;
 
     const sections: Record<DashboardSectionKey, DashboardSectionMeta> = {
-      overview: { hasData: hasActivityData, count: execRes.rows.length + issuesRes.rows.length },
+      overview: { hasData: hasActivityData, count: filteredExecRows.length + issueRows.length },
       repositories: { hasData: repositoryItems.length > 0, count: repositoryItems.length },
-      executions: { hasData: recentExecutions.length > 0, count: execRes.rows.length },
+      executions: { hasData: recentExecutions.length > 0, count: filteredExecRows.length },
       generatedTests: { hasData: generatedTotalCount > 0, count: generatedTotalCount },
       failedTests: { hasData: failedTests.length > 0, count: failedTests.length },
-      bugReports: { hasData: issuesRes.rows.length > 0, count: issuesRes.rows.length },
+      bugReports: { hasData: issueRows.length > 0, count: issueRows.length },
       regressionAnalysis: { hasData: regressionItems.length > 0, count: regressionItems.length },
       coverage: { hasData: covRes.rows.length > 0, count: covRes.rows.length },
       performanceReports: { hasData: perfRes.rows.length > 0, count: perfRes.rows.length },
@@ -1184,11 +1288,12 @@ export class DashboardService {
     return {
       organizationId,
       filters,
+      filterOptions,
       repositories,
       repositoryItems,
       totals: {
         repositoriesCount: repositoryItems.length,
-        executionsCount: execRes.rows.length,
+        executionsCount: filteredExecRows.length,
         testsTotal,
         testsPassed,
         testsFailed,
@@ -1198,7 +1303,7 @@ export class DashboardService {
         totalDurationMs,
       },
       generatedTests: {
-        runsCount: genRes.rows.length,
+        runsCount: generatedRunsCount,
         totalCount: generatedTotalCount,
         approvedCount: generatedApprovedCount,
         validCount: generatedValidCount,
@@ -1215,7 +1320,7 @@ export class DashboardService {
         recentReports: recentCoverageReports,
       },
       issues: {
-        total: issuesRes.rows.length,
+        total: issueRows.length,
         openCount,
         resolvedCount,
         newIssuesCount,

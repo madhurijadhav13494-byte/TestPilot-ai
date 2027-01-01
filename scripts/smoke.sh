@@ -1693,6 +1693,7 @@ for field in \
   '"testHistory":' \
   '"teamActivity":' \
   '"sections":' \
+  '"filterOptions":' \
   '"latestPrStatus":'; do
   echo "${dash_body}" | grep -q "${field}" || {
     rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
@@ -1707,6 +1708,50 @@ echo "${dash_empty_date_body}" | grep -q '"executionsCount":0' || {
   echo "FAIL: dashboard future date filter should return 0 executions: ${dash_empty_date_body}" >&2
   exit 1
 }
+# FR-049: Verify repository, branch, commit, category, execution status, and date filtering
+today_utc="$(date -u +%Y-%m-%d)"
+dash_filtered_ok_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/dashboard?repositoryId=${repo_id}&branch=main&status=failed&fromDate=${today_utc}&toDate=${today_utc}")"
+echo "${dash_filtered_ok_body}" | grep -q '"hasData":true' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: dashboard branch+status+date filter should match smoke execution: ${dash_filtered_ok_body}" >&2
+  exit 1
+}
+dash_no_branch_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/dashboard?repositoryId=${repo_id}&branch=nonexistent-smoke-branch")"
+echo "${dash_no_branch_body}" | grep -q '"executionsCount":0' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: dashboard non-matching branch filter should return 0 executions: ${dash_no_branch_body}" >&2
+  exit 1
+}
+dash_no_commit_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/dashboard?repositoryId=${repo_id}&commit=deadbeef00000000")"
+echo "${dash_no_commit_body}" | grep -q '"executionsCount":0' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: dashboard non-matching commit filter should return 0 executions: ${dash_no_commit_body}" >&2
+  exit 1
+}
+dash_cat_body="$(curl -fsS --max-time 10 -b "${COOKIE_JAR}" \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/dashboard?repositoryId=${repo_id}&category=unit")"
+echo "${dash_cat_body}" | grep -q '"generatedTests":' || {
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: dashboard category filter response malformed: ${dash_cat_body}" >&2
+  exit 1
+}
+dash_bad_date_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/dashboard?fromDate=not-a-date")"
+if [[ "${dash_bad_date_code}" != "400" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 400 for invalid dashboard fromDate, got ${dash_bad_date_code}" >&2
+  exit 1
+fi
+dash_inverted_date_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR}" -o /dev/null -w '%{http_code}' \
+  "${WEB_URL%/}/api/v1/orgs/${org_id}/dashboard?fromDate=2099-12-31&toDate=2099-01-01")"
+if [[ "${dash_inverted_date_code}" != "400" ]]; then
+  rm -f "${COOKIE_JAR_2}" "${COOKIE_JAR_3}"
+  echo "FAIL: expected 400 for inverted dashboard date range, got ${dash_inverted_date_code}" >&2
+  exit 1
+fi
 foreign_dash_code="$(curl -sS --max-time 10 -b "${COOKIE_JAR_3}" -o /dev/null -w '%{http_code}' \
   "${WEB_URL%/}/api/v1/orgs/${org_id}/dashboard")"
 if [[ "${foreign_dash_code}" != "404" ]]; then

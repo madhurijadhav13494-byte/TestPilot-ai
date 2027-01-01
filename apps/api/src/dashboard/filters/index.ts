@@ -25,6 +25,23 @@ export function normalizeDateBound(value: string, isEndOfDay: boolean): string |
   return parsed.toISOString();
 }
 
+export const EXECUTION_STATUSES = [
+  'queued',
+  'running',
+  'completed',
+  'failed',
+  'timeout',
+  'cancelled',
+] as const;
+
+export const ISSUE_STATUSES = ['open', 'acknowledged', 'resolved', 'dismissed'] as const;
+
+const EXECUTION_STATUS_SET = new Set<string>(EXECUTION_STATUSES);
+
+export function isExecutionStatusFilter(status: string): boolean {
+  return EXECUTION_STATUS_SET.has(status.trim().toLowerCase());
+}
+
 export function parseDashboardFilters(raw: Record<string, unknown>): DashboardFilters {
   const cleaned: Record<string, string | undefined> = {};
   for (const key of [
@@ -45,11 +62,16 @@ export function parseDashboardFilters(raw: Record<string, unknown>): DashboardFi
   if (!parsed.success) {
     throw new Error(parsed.error.issues[0]?.message ?? 'Invalid dashboard filter parameters');
   }
-  if (parsed.data.fromDate && !normalizeDateBound(parsed.data.fromDate, false)) {
+  const fromIso = parsed.data.fromDate ? normalizeDateBound(parsed.data.fromDate, false) : null;
+  if (parsed.data.fromDate && !fromIso) {
     throw new Error('Invalid fromDate filter value');
   }
-  if (parsed.data.toDate && !normalizeDateBound(parsed.data.toDate, true)) {
+  const toIso = parsed.data.toDate ? normalizeDateBound(parsed.data.toDate, true) : null;
+  if (parsed.data.toDate && !toIso) {
     throw new Error('Invalid toDate filter value');
+  }
+  if (fromIso && toIso && new Date(fromIso).getTime() > new Date(toIso).getTime()) {
+    throw new Error('Invalid date range: fromDate must be on or before toDate');
   }
   return parsed.data;
 }
