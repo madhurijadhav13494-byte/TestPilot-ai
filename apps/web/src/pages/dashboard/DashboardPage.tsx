@@ -324,6 +324,9 @@ export function DashboardPage({
     <section
       className="module-page"
       data-testid="module-page-dashboard"
+      data-screen-state={
+        loading ? 'loading' : error ? 'error' : !data || !data.hasData ? 'empty' : 'filled'
+      }
       data-view-state={
         loading ? 'loading' : error ? 'error' : !data || !data.hasData ? 'empty' : 'filled'
       }

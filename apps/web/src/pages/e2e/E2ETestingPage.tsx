@@ -255,6 +255,7 @@ export function E2ETestingPage({
     <section
       className="module-page"
       data-testid="module-page-e2e-testing"
+      data-screen-state={loading ? 'loading' : error ? 'error' : runs.length === 0 ? 'empty' : 'filled'}
       aria-labelledby="e2e-page-heading"
     >
       <div className="module-page-header">

@@ -487,22 +487,36 @@ export function IssuesPage({
                       style={{
                         width: '100%',
                         textAlign: 'left',
-                        padding: '0.75rem',
-                        borderRadius: '8px',
+                        padding: 'var(--space-3)',
+                        borderRadius: 'var(--radius-base)',
                         border: isSelected
                           ? '2px solid var(--accent-primary)'
-                          : '1px solid var(--border-subtle)',
-                        background: 'var(--bg-surface)',
+                          : '1px solid var(--border-color)',
+                        background: 'var(--bg-secondary)',
                         cursor: 'pointer',
                       }}
                     >
-                      <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap', marginBottom: '0.35rem' }}>
+                      <div
+                        style={{
+                          display: 'flex',
+                          gap: 'var(--space-1-5)',
+                          flexWrap: 'wrap',
+                          marginBottom: 'var(--space-1-5)',
+                        }}
+                      >
                         <span className={kindPillClass(issue.kind)}>{kindLabel(issue.kind)}</span>
                         <span className={severityPillClass(issue.severity)}>{issue.severity}</span>
                         <span className="badge">{Math.round(issue.confidence * 100)}%</span>
                       </div>
-                      <div style={{ fontWeight: 600 }}>{issue.title}</div>
-                      <div className="feature-card-body" style={{ marginTop: '0.2rem', fontFamily: 'var(--font-mono)', fontSize: '0.8rem' }}>
+                      <div style={{ fontWeight: 'var(--font-weight-semibold)' }}>{issue.title}</div>
+                      <div
+                        className="feature-card-body"
+                        style={{
+                          marginTop: 'var(--space-1)',
+                          fontFamily: 'var(--font-mono)',
+                          fontSize: 'var(--font-size-sm-tight)',
+                        }}
+                      >
                         {formatLocation(issue)}
                       </div>
                     </button>
@@ -595,7 +609,16 @@ export function IssuesPage({
                             {ev.summary}
                           </div>
                           {ev.detail && (
-                            <pre style={{ fontSize: '0.78rem', overflowX: 'auto', marginTop: '0.25rem', padding: '0.5rem', background: 'var(--bg-subtle)', borderRadius: '6px' }}>
+                            <pre
+                              style={{
+                                fontSize: 'var(--font-size-xs)',
+                                overflowX: 'auto',
+                                marginTop: 'var(--space-1)',
+                                padding: 'var(--space-2)',
+                                background: 'var(--bg-tertiary)',
+                                borderRadius: 'var(--radius-inner)',
+                              }}
+                            >
                               {ev.detail}
                             </pre>
                           )}

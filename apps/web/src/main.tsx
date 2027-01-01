@@ -1,7 +1,10 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { injectThemeStylesheet } from './theme/tokens';
 import './index.css';
+
+injectThemeStylesheet();
 
 const rootEl = document.getElementById('root');
 if (!rootEl) {

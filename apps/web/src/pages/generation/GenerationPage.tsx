@@ -443,15 +443,20 @@ export function GenerationPage({
                           <div
                             data-testid={`assertion-oracle-panel-${tc.id}`}
                             style={{
-                              margin: '0.5rem 0',
-                              padding: '0.65rem 0.75rem',
-                              borderRadius: '8px',
+                              margin: 'var(--space-2) var(--space-0)',
+                              padding: 'var(--space-2-5) var(--space-3)',
+                              borderRadius: 'var(--radius-base)',
                               border: '1px solid var(--border-color)',
                               background: 'var(--bg-secondary)',
                             }}
                           >
-                            <div className="hero-badge-row" style={{ marginBottom: '0.35rem' }}>
-                              <strong style={{ fontSize: '0.8rem' }}>Oracle Validation:</strong>
+                            <div
+                              className="hero-badge-row"
+                              style={{ marginBottom: 'var(--space-1-5)' }}
+                            >
+                              <strong style={{ fontSize: 'var(--font-size-sm-tight)' }}>
+                                Oracle Validation:
+                              </strong>
                               {oracleRecord.oracleSources.map((source) => (
                                 <span key={source} className="badge">
                                   {source.replace(/_/g, ' ')}
@@ -464,7 +469,13 @@ export function GenerationPage({
                                 <span className="status-pill status-pill--ok">independent</span>
                               )}
                             </div>
-                            <ul style={{ margin: 0, paddingLeft: '1.1rem', fontSize: '0.8rem' }}>
+                            <ul
+                              style={{
+                                margin: 'var(--space-0)',
+                                paddingLeft: 'var(--space-4-5)',
+                                fontSize: 'var(--font-size-sm-tight)',
+                              }}
+                            >
                               {oracleRecord.checks.map((check, idx) => (
                                 <li key={`${check.source}-${idx}`}>
                                   <strong>{check.source.replace(/_/g, ' ')}</strong>:{' '}
@@ -476,7 +487,10 @@ export function GenerationPage({
                             {oracleRecord.warnings.length > 0 && (
                               <p
                                 className="feature-card-body"
-                                style={{ color: 'var(--status-error)', marginTop: '0.35rem' }}
+                                style={{
+                                  color: 'var(--status-err-text)',
+                                  marginTop: 'var(--space-1-5)',
+                                }}
                               >
                                 Warnings: {oracleRecord.warnings.join(' · ')}
                               </p>
@@ -486,11 +500,11 @@ export function GenerationPage({
                         <pre
                           style={{
                             overflowX: 'auto',
-                            padding: '0.75rem',
-                            borderRadius: '8px',
+                            padding: 'var(--space-3)',
+                            borderRadius: 'var(--radius-base)',
                             background: 'var(--bg-tertiary)',
                             fontFamily: 'var(--font-mono)',
-                            fontSize: '0.75rem',
+                            fontSize: 'var(--font-size-xs)',
                           }}
                         >
                           <code>{tc.code}</code>

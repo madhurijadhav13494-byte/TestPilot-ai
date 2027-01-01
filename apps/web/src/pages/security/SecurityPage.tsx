@@ -432,7 +432,14 @@ export function SecurityPage({
           </label>
         </div>
 
-        <fieldset style={{ marginTop: '1rem', border: '1px solid var(--border-subtle)', padding: '0.75rem', borderRadius: 'var(--radius-base)' }}>
+        <fieldset
+          style={{
+            marginTop: 'var(--space-4)',
+            border: '1px solid var(--border-color)',
+            padding: 'var(--space-3)',
+            borderRadius: 'var(--radius-base)',
+          }}
+        >
           <legend>Enabled scanners</legend>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1rem' }}>
             {ALL_SCANNERS.map((scanner) => (
@@ -616,7 +623,13 @@ export function SecurityPage({
                       <span className={severityPill(result.status)}>{result.status}</span>
                     </div>
                     <span>{result.findingsCount} finding(s)</span>
-                    <code style={{ fontSize: '0.75rem', opacity: 0.85, wordBreak: 'break-word' }}>
+                    <code
+                      style={{
+                        fontSize: 'var(--font-size-xs)',
+                        opacity: 0.85,
+                        wordBreak: 'break-word',
+                      }}
+                    >
                       {result.command.join(' ')}
                     </code>
                   </div>
@@ -643,7 +656,7 @@ export function SecurityPage({
                           ? 'Clean (0)'
                           : `${item.findingsCount} finding(s)`}
                     </strong>
-                    <span style={{ fontSize: '0.75rem', opacity: 0.8 }}>
+                    <span style={{ fontSize: 'var(--font-size-xs)', opacity: 0.8 }}>
                       {item.confirmedCount} confirmed · {item.aiPotentialCount} AI potential
                     </span>
                   </div>

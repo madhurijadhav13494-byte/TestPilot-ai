@@ -199,6 +199,7 @@ export function ApiTestsPage({
     <section
       className="module-page"
       data-testid="module-page-api-testing"
+      data-screen-state={loading ? 'loading' : error ? 'error' : runs.length === 0 ? 'empty' : 'filled'}
       aria-labelledby="module-heading-api-testing"
     >
       <div className="module-page-header">
@@ -580,7 +581,12 @@ export function ApiTestsPage({
                           </div>
                           {res.checks.length > 0 && (
                             <details>
-                              <summary style={{ cursor: 'pointer', fontSize: '0.85rem' }}>
+                              <summary
+                                style={{
+                                  cursor: 'pointer',
+                                  fontSize: 'var(--font-size-sm-tight)',
+                                }}
+                              >
                                 View {res.checks.length} validation check(s)
                               </summary>
                               <ul

@@ -2121,6 +2121,7 @@ echo "Checking SPA routes at ${WEB_URL}..."
 for route in \
   /login \
   /register \
+  /design-system \
   /dashboard \
   /organizations \
   /repositories \

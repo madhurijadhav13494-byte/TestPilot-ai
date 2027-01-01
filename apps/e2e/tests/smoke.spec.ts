@@ -493,6 +493,46 @@ test.describe('TesyPilot AI platform smoke', () => {
     await expect(page.locator('html')).toHaveAttribute('data-theme', expectedNext);
   });
 
+  test('opens design system from home link and toggles all four screen states', async ({ page }) => {
+    await page.goto('/');
+
+    await page.getByTestId('home-design-system-link').click();
+    await expect(page).toHaveURL(/\/design-system$/);
+    await expect(page.getByTestId('design-system-page')).toBeVisible();
+    await expect(
+      page
+        .getByTestId('design-system-page')
+        .getByRole('heading', { name: 'Theme Tokens & Screen States' }),
+    ).toBeVisible();
+    await expect(page.getByTestId('token-color---accent-primary')).toBeVisible();
+    await expect(page.getByTestId('design-system-fr047-card')).toBeVisible();
+
+    await expect(page.getByTestId('design-system-state-preview')).toHaveAttribute(
+      'data-screen-state',
+      'filled',
+    );
+    await page.getByTestId('state-preview-tab-loading').click();
+    await expect(page.getByTestId('design-system-state-preview')).toHaveAttribute(
+      'data-screen-state',
+      'loading',
+    );
+    await page.getByTestId('state-preview-tab-empty').click();
+    await expect(page.getByTestId('design-system-state-preview')).toHaveAttribute(
+      'data-screen-state',
+      'empty',
+    );
+    await page.getByTestId('state-preview-tab-error').click();
+    await expect(page.getByTestId('design-system-state-preview')).toHaveAttribute(
+      'data-screen-state',
+      'error',
+    );
+    await page.getByTestId('design-system-state-preview-retry').click();
+    await expect(page.getByTestId('design-system-state-preview')).toHaveAttribute(
+      'data-screen-state',
+      'filled',
+    );
+  });
+
   test('exposes healthy web and API endpoints', async ({ request }) => {
     const webHealthResponse = await request.get('/health');
     expect(webHealthResponse.ok()).toBe(true);

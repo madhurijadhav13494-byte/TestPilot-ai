@@ -303,7 +303,13 @@ export function ReportsPage({
   }
 
   return (
-    <section className="module-page" data-testid="module-page-reports">
+    <section
+      className="module-page"
+      data-testid="module-page-reports"
+      data-screen-state={
+        loading ? 'loading' : error ? 'error' : executions.length === 0 ? 'empty' : 'filled'
+      }
+    >
       <div className="module-page-header">
         <div className="hero-badge-row">
           <span className="badge">Module O</span>
@@ -330,7 +336,11 @@ export function ReportsPage({
       ) : null}
 
       {error ? (
-        <div className="alert-banner alert-banner--error" data-testid="reports-error">
+        <div
+          className="alert-banner alert-banner--error"
+          role="alert"
+          data-testid="reports-error"
+        >
           <span>{error}</span>
           <button
             type="button"

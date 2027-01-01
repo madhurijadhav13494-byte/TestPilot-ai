@@ -4,6 +4,7 @@ import { ApiTestsPage } from './pages/api-tests';
 import { AuthPage, getCurrentSession, logoutUser, type AuthUser } from './pages/auth';
 import { CoveragePage } from './pages/coverage';
 import { DashboardPage } from './pages/dashboard';
+import { DesignSystemPage } from './pages/design-system';
 import { E2ETestingPage } from './pages/e2e';
 import { ExecutionsPage } from './pages/executions';
 import { GenerationPage } from './pages/generation';
@@ -40,6 +41,7 @@ export type RoutePath =
   | '/'
   | '/login'
   | '/register'
+  | '/design-system'
   | '/analysis/graph'
   | '/issues'
   | ModuleRoutePath
@@ -337,6 +339,7 @@ function normalizeRoute(pathname: string): RoutePath {
   const clean = pathname.replace(/\/+$/, '') || '/';
   if (clean === '/login') return '/login';
   if (clean === '/register') return '/register';
+  if (clean === '/design-system') return '/design-system';
   if (clean === '/analysis/graph') return '/analysis/graph';
   if (clean === '/issues') return '/issues';
   if (/^\/organizations\/[^/]+\/members$/.test(clean)) {
@@ -480,6 +483,25 @@ function ModuleIcon({ id }: { id: string }) {
           <rect x="14" y="3" width="7" height="7" rx="1" />
           <rect x="14" y="14" width="7" height="7" rx="1" />
           <rect x="3" y="14" width="7" height="7" rx="1" />
+        </svg>
+      );
+    case 'design-system':
+      return (
+        <svg
+          className="sidebar-icon"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="13.5" cy="6.5" r="0.5" fill="currentColor" />
+          <circle cx="17.5" cy="10.5" r="0.5" fill="currentColor" />
+          <circle cx="8.5" cy="7.5" r="0.5" fill="currentColor" />
+          <circle cx="6.5" cy="12.5" r="0.5" fill="currentColor" />
+          <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z" />
         </svg>
       );
     case 'organizations':
@@ -1146,6 +1168,21 @@ export function App() {
                   </a>
                 );
               })}
+              <a
+                href="/design-system"
+                className={
+                  route === '/design-system' ? 'sidebar-link sidebar-link--active' : 'sidebar-link'
+                }
+                data-testid="sidebar-link-design-system"
+                aria-current={route === '/design-system' ? 'page' : undefined}
+                onClick={(event) => {
+                  event.preventDefault();
+                  navigate('/design-system');
+                }}
+              >
+                <ModuleIcon id="design-system" />
+                <span>Design System</span>
+              </a>
             </div>
 
             {SIDEBAR_SECTIONS.filter((section) => section !== 'Platform').map((section) => (
@@ -1417,6 +1454,12 @@ export function App() {
               }}
               onNavigateHome={() => navigate('/')}
             />
+          ) : route === '/design-system' ? (
+            <DesignSystemPage
+              theme={theme}
+              onNavigateHome={() => navigate('/')}
+              onNavigateDashboard={() => navigate('/dashboard')}
+            />
           ) : route === '/dashboard' ? (
             <DashboardPage
               currentUser={currentUser}
@@ -1523,6 +1566,17 @@ export function App() {
                       </a>
                     </>
                   )}
+                  <a
+                    href="/design-system"
+                    className="cta-button cta-button--secondary"
+                    data-testid="home-design-system-link"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      navigate('/design-system');
+                    }}
+                  >
+                    Theme &amp; Screen States
+                  </a>
                 </div>
               </section>
 
