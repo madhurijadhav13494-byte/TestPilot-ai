@@ -20,7 +20,7 @@ test.describe('Full platform user journey', () => {
     await page.goto('/register');
     await expect(page.getByTestId('register-page')).toBeVisible();
     await expect(
-      page.getByRole('heading', { name: 'Get started with TesyPilot AI' }),
+      page.getByRole('heading', { name: 'Get started with TestPilot AI' }),
     ).toBeVisible();
     await expect(page.getByTestId('register-page')).toHaveAttribute('data-form-state', 'empty');
 

@@ -74,7 +74,7 @@ export function DesignSystemPage({
           Theme Tokens &amp; Screen States
         </h2>
         <p className="module-page-description">
-          Every screen in TesyPilot AI is driven by the single design-token theme file
+          Every screen in TestPilot AI is driven by the single design-token theme file
           (<code>apps/web/src/theme/tokens.ts</code>) and renders explicit empty, loading, error,
           and filled states.
         </p>

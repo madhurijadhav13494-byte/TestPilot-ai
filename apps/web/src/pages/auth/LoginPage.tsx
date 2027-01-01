@@ -190,7 +190,7 @@ export function LoginPage({ onSuccess, onNavigateRegister, onNavigateHome }: Log
 
       <div className="auth-footer">
         <p className="auth-footer-text">
-          New to TesyPilot AI?{' '}
+          New to TestPilot AI?{' '}
           <a
             href="/register"
             className="auth-link"

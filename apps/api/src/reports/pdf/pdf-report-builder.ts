@@ -88,7 +88,7 @@ function buildPdfDocument(pages: TextCommand[][]): Buffer {
     }
 
     // Footer page number
-    const footer = `Page ${pageIdx + 1} of ${pages.length} - TesyPilot AI Quality Report`;
+    const footer = `Page ${pageIdx + 1} of ${pages.length} - TestPilot AI Quality Report`;
     streamLines.push('BT');
     streamLines.push('0.45 g');
     streamLines.push('/F1 8 Tf');
@@ -206,7 +206,7 @@ export function buildExecutionReportPdf(data: ExecutionReportData): Buffer {
       : 'N/A';
 
   // Header
-  writeLine('TesyPilot AI - Test Execution Report', {
+  writeLine('TestPilot AI - Test Execution Report', {
     font: 'F2',
     size: 18,
     gap: 24,

@@ -2507,16 +2507,16 @@ for route in \
     echo "FAIL: expected 200 from ${route}, got ${route_code}" >&2
     exit 1
   fi
-  echo "${route_body}" | grep -q 'TesyPilot AI' || {
-    echo "FAIL: route ${route} HTML missing 'TesyPilot AI'" >&2
+  echo "${route_body}" | grep -q 'TestPilot AI' || {
+    echo "FAIL: route ${route} HTML missing 'TestPilot AI'" >&2
     exit 1
   }
 done
 
 echo "Checking web root at ${WEB_URL}/..."
 web_html="$(curl -fsS --max-time 10 "${WEB_URL%/}/")"
-echo "${web_html}" | grep -q 'TesyPilot AI' || {
-  echo "FAIL: web root HTML missing 'TesyPilot AI'" >&2
+echo "${web_html}" | grep -q 'TestPilot AI' || {
+  echo "FAIL: web root HTML missing 'TestPilot AI'" >&2
   exit 1
 }
 
@@ -2536,4 +2536,4 @@ curl -fsS --max-time 10 -o /dev/null "${asset_url}" || {
   exit 1
 }
 
-echo "PASS: TesyPilot AI smoke checks succeeded."
+echo "PASS: TestPilot AI smoke checks succeeded."

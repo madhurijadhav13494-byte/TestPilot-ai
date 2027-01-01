@@ -91,6 +91,10 @@ body {
   top: var(--header-height);
   height: calc(100vh - var(--header-height));
   overflow-y: auto;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease;
 }
 
 .sidebar-scroll {
@@ -135,7 +139,7 @@ body {
 
 .sidebar-link:hover {
   background-color: var(--sidebar-hover-bg);
-  color: var(--text-on-accent);
+  color: var(--sidebar-hover-text);
 }
 
 .sidebar-link:focus-visible {
@@ -147,6 +151,7 @@ body {
   background-color: var(--accent-sidebar-soft);
   color: var(--accent-sidebar-text);
   border-color: var(--sidebar-active-border);
+  font-weight: var(--font-weight-semibold);
 }
 
 .sidebar-icon {
@@ -383,7 +388,7 @@ body {
 .feature-card {
   background-color: var(--bg-secondary);
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-base);
+  border-radius: var(--radius-lg);
   padding: var(--space-6);
   box-shadow: var(--shadow-sm);
   display: flex;
@@ -422,7 +427,7 @@ body {
 .module-card {
   background-color: var(--bg-secondary);
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-base);
+  border-radius: var(--radius-lg);
   padding: var(--space-5);
   box-shadow: var(--shadow-sm);
   display: flex;
@@ -470,6 +475,8 @@ body {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
+  padding-bottom: var(--space-5);
+  border-bottom: 1px solid var(--border-color);
 }
 
 .module-page-title {
@@ -491,7 +498,7 @@ body {
 .module-empty-state {
   background-color: var(--bg-secondary);
   border: 1px dashed var(--border-color);
-  border-radius: var(--radius-base);
+  border-radius: var(--radius-lg);
   padding: var(--space-10) var(--space-6);
   display: flex;
   flex-direction: column;
@@ -591,12 +598,15 @@ body {
 .status-card {
   background-color: var(--bg-secondary);
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-base);
+  border-radius: var(--radius-lg);
   padding: var(--space-6);
   box-shadow: var(--shadow-sm);
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 .status-card-header {
@@ -1068,12 +1078,15 @@ body {
 .panel-card {
   background-color: var(--bg-secondary);
   border: 1px solid var(--border-color);
-  border-radius: var(--radius-base);
+  border-radius: var(--radius-lg);
   padding: var(--space-5);
   box-shadow: var(--shadow-sm);
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
 }
 
 .panel-card-header {
@@ -1111,6 +1124,10 @@ body {
   color: var(--text-primary);
   font-size: var(--font-size-sm);
   font-family: var(--font-sans);
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    background-color 0.15s ease;
 }
 
 .form-field input:focus,
@@ -1288,6 +1305,11 @@ body {
   text-transform: uppercase;
   letter-spacing: var(--letter-spacing-wide);
   color: var(--text-muted);
+  background-color: var(--bg-tertiary);
+}
+
+.data-table tbody tr:hover {
+  background-color: var(--bg-primary);
 }
 
 .status-label {
@@ -1627,6 +1649,11 @@ body {
   text-transform: uppercase;
   letter-spacing: var(--letter-spacing-wide);
   color: var(--text-muted);
+  background-color: var(--bg-tertiary);
+}
+
+.members-table tbody tr:hover {
+  background-color: var(--bg-primary);
 }
 
 @media (max-width: 720px) {

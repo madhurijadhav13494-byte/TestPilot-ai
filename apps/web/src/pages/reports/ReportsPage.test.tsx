@@ -207,7 +207,7 @@ function createFetchMock(role: 'admin' | 'developer' = 'admin') {
               channel: 'email',
               recipientUserId: 'user-1',
               recipientEmail: 'qa@acme.test',
-              subject: '[TesyPilot AI] Test execution failed',
+              subject: '[TestPilot AI] Test execution failed',
               body: '1 failed test',
               deliveryMode: 'recorded',
               deliveryState: 'recorded_local',

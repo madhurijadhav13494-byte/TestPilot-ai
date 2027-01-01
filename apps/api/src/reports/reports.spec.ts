@@ -548,7 +548,7 @@ describe('ReportsService (Stories 9.1-9.3)', () => {
       postPrSummaryForExecution: vi.fn(async () => ({
         checkRunId: 'check-99',
         conclusion: 'failure',
-        markdownSummary: '### TesyPilot AI Tests — **FAILED**',
+        markdownSummary: '### TestPilot AI Tests — **FAILED**',
         notification: {
           id: 'notif-99',
           organizationId: ORG_ID,

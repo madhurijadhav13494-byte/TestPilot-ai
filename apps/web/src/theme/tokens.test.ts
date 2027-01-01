@@ -30,6 +30,9 @@ describe('Single theme token file (Story 17.1)', () => {
     expect(lightVars['--radius-base']).toBe(radius.base);
     expect(lightVars['--space-4']).toBe(spacing[4]);
     expect(themeColors.light.bgSecondary).toBe(palette.white);
+    expect(themeColors.light.bgSidebar).toBe(palette.white);
+    expect(themeColors.light.textSidebar).toBe(palette.slate[700]);
+    expect(themeColors.dark.bgSidebar).toBe(palette.slate[975]);
   });
 
   it('builds and injects a single stylesheet element for light and dark themes', () => {

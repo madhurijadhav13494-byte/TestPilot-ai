@@ -73,7 +73,7 @@ export function OrgMembersPage({
   );
   const [prCommentsEnabled, setPrCommentsEnabled] = useState(false);
   const [prStatusChecksEnabled, setPrStatusChecksEnabled] = useState(true);
-  const [checkName, setCheckName] = useState('TesyPilot AI Tests');
+  const [checkName, setCheckName] = useState('TestPilot AI Tests');
   const [isSavingGithubSettings, setIsSavingGithubSettings] = useState(false);
 
   const loadAll = useCallback(
@@ -98,7 +98,7 @@ export function OrgMembersPage({
           setGithubSettings(ghSettings);
           setPrCommentsEnabled(Boolean(ghSettings.prCommentsEnabled));
           setPrStatusChecksEnabled(Boolean(ghSettings.prStatusChecksEnabled));
-          setCheckName(ghSettings.checkName || 'TesyPilot AI Tests');
+          setCheckName(ghSettings.checkName || 'TestPilot AI Tests');
         }
       } catch (err: unknown) {
         if (err instanceof DOMException && err.name === 'AbortError') {
@@ -236,7 +236,7 @@ export function OrgMembersPage({
       const updated = await updateOrgGithubSettings(orgId, {
         prStatusChecksEnabled,
         prCommentsEnabled,
-        checkName: checkName.trim() || 'TesyPilot AI Tests',
+        checkName: checkName.trim() || 'TestPilot AI Tests',
       });
       setGithubSettings(updated);
       setPrCommentsEnabled(updated.prCommentsEnabled);

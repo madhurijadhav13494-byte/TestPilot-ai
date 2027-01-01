@@ -941,7 +941,7 @@ function ModulePlaceholderPage({
         </div>
         <h3 className="feature-card-title">{module.name} workspace is ready</h3>
         <p className="feature-card-body">
-          This module route is configured in the TesyPilot AI application shell. Upcoming features
+          This module route is configured in the TestPilot AI application shell. Upcoming features
           for {module.name.toLowerCase()} will appear here as they are implemented.
         </p>
         <ul className="module-planned-list" aria-label="Planned capabilities">
@@ -1185,7 +1185,7 @@ export function App() {
               <span className="brand-mark" aria-hidden="true">
                 TP
               </span>
-              <h1 className="brand-title">TesyPilot AI</h1>
+              <h1 className="brand-title">TestPilot AI</h1>
             </a>
 
             <nav className="header-nav" aria-label="Main navigation">

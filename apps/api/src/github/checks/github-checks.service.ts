@@ -30,7 +30,7 @@ import type {
   PrExecutionStatus,
 } from './github-checks.types';
 
-const DEFAULT_CHECK_NAME = 'TesyPilot AI Tests';
+const DEFAULT_CHECK_NAME = 'TestPilot AI Tests';
 
 interface OrgGithubSettingsRow {
   organization_id: string;

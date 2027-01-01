@@ -210,7 +210,7 @@ describe('DashboardService (T077 / Stories 8.1-8.3)', () => {
               pr_number: 42,
               branch: 'develop',
               head_sha: 'def5678',
-              check_name: 'TesyPilot AI Tests',
+              check_name: 'TestPilot AI Tests',
               conclusion: 'failure',
               tests_passed: 2,
               tests_failed: 1,

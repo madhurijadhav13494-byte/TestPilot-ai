@@ -49,7 +49,7 @@ function createFakeChecksDb() {
     organization_id: ORG_A,
     pr_status_checks_enabled: true,
     pr_comments_enabled: false,
-    check_name: 'TesyPilot AI Tests',
+    check_name: 'TestPilot AI Tests',
     updated_by: USER_ADMIN_A,
     updated_at: '2026-12-30T09:00:00.000Z',
   });
@@ -62,7 +62,7 @@ function createFakeChecksDb() {
     pr_number: 10,
     head_sha: '1111111aaaaaaa',
     branch: 'feat/login',
-    check_name: 'TesyPilot AI Tests',
+    check_name: 'TestPilot AI Tests',
     execution_status: 'completed',
     conclusion: 'success',
     commit_status_state: 'success',
@@ -233,7 +233,7 @@ describe('GithubChecksService (Story 2.4)', () => {
 
   it('formats markdown PR test summaries with counts, duration, and coverage', () => {
     const formatted = formatPrTestSummary({
-      checkName: 'TesyPilot AI Tests',
+      checkName: 'TestPilot AI Tests',
       conclusion: 'success',
       prNumber: 42,
       headSha: 'abc1234def5678',

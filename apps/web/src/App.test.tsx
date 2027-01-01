@@ -329,7 +329,7 @@ describe('App', () => {
     expect(shell).toBeInTheDocument();
     expect(screen.getByTestId('app-sidebar')).toBeInTheDocument();
     expect(screen.getByTestId('app-content')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'TesyPilot AI' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'TestPilot AI' })).toBeInTheDocument();
     expect(
       screen.getByText('Autonomous AI-powered software testing and quality engineering platform.'),
     ).toBeInTheDocument();
@@ -705,6 +705,8 @@ describe('App', () => {
       expect(contrastRatio(colors.textMuted, colors.bgPrimary)).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(colors.textMuted, colors.bgSecondary)).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(colors.textMuted, colors.bgTertiary)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(colors.textSidebar, colors.bgSidebar)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(colors.textSidebarMuted, colors.bgSidebar)).toBeGreaterThanOrEqual(4.5);
     }
 
     mockFetchByUrl({});

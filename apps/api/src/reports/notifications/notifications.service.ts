@@ -256,7 +256,7 @@ export class NotificationsService {
       return [];
     }
 
-    const subject = `[TesyPilot AI] Test execution ${input.status} on ${input.branch} (${input.failed} failed)`;
+    const subject = `[TestPilot AI] Test execution ${input.status} on ${input.branch} (${input.failed} failed)`;
     const body = [
       `Execution ${input.executionId} finished with status '${input.status}'.`,
       `Branch: ${input.branch} | Framework: ${input.framework}`,
@@ -324,7 +324,7 @@ export class NotificationsService {
       return [];
     }
 
-    const subject = `[TesyPilot AI] CRITICAL issue detected: ${input.title}`;
+    const subject = `[TestPilot AI] CRITICAL issue detected: ${input.title}`;
     const body = [
       `A critical issue was detected in repository ${input.repositoryId}.`,
       `Title: ${input.title}`,
@@ -386,7 +386,7 @@ export class NotificationsService {
       return [];
     }
 
-    const subject = `[TesyPilot AI] Weekly Quality Report (${input.periodStart.slice(0, 10)} - ${input.periodEnd.slice(0, 10)})`;
+    const subject = `[TestPilot AI] Weekly Quality Report (${input.periodStart.slice(0, 10)} - ${input.periodEnd.slice(0, 10)})`;
     const sent: NotificationLogEntry[] = [];
     for (const member of members) {
       const delivery = await this.deliverEmailPayload({
@@ -463,7 +463,7 @@ export class NotificationsService {
         : 'completed';
 
     const { shortSummary, markdownComment } = formatPrTestSummary({
-      checkName: 'TesyPilot AI Tests',
+      checkName: 'TestPilot AI Tests',
       conclusion,
       prNumber: input.prNumber,
       headSha: input.headSha,
@@ -493,7 +493,7 @@ export class NotificationsService {
          )
          VALUES (
            $1, $2, $3, $4, $5,
-           'TesyPilot AI Tests', $6, $7, $8,
+           'TestPilot AI Tests', $6, $7, $8,
            $9, $10, $11, $12,
            $13, $14, $15,
            'recorded', 'recorded_local',

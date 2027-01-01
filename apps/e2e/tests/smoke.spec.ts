@@ -2,15 +2,15 @@ import { expect, test } from '@playwright/test';
 
 const apiBaseUrl = process.env.PLAYWRIGHT_API_URL?.replace(/\/$/, '');
 
-test.describe('TesyPilot AI platform smoke', () => {
+test.describe('TestPilot AI platform smoke', () => {
   test('renders the application shell on /', async ({ page }) => {
     await page.goto('/');
 
-    await expect(page).toHaveTitle('TesyPilot AI');
+    await expect(page).toHaveTitle('TestPilot AI');
 
     const shell = page.getByTestId('app-shell');
     await expect(shell).toBeVisible();
-    await expect(shell.getByRole('heading', { name: 'TesyPilot AI' })).toBeVisible();
+    await expect(shell.getByRole('heading', { name: 'TestPilot AI' })).toBeVisible();
     await expect(
       shell.getByText('Autonomous AI-powered software testing and quality engineering platform.'),
     ).toBeVisible();

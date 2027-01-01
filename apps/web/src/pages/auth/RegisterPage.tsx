@@ -72,7 +72,7 @@ export function RegisterPage({ onSuccess, onNavigateLogin, onNavigateHome }: Reg
       <div className="auth-card-header">
         <span className="badge">Create Account</span>
         <h2 id="register-heading" className="auth-title">
-          Get started with TesyPilot AI
+          Get started with TestPilot AI
         </h2>
         <p className="auth-subtitle">
           Create your account to set up tenant-isolated quality engineering workspaces.
